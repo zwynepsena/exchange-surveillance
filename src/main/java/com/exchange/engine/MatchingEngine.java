@@ -8,6 +8,8 @@ import com.exchange.engine.model.Order;
 import com.exchange.engine.model.OrderType;
 import com.exchange.engine.model.Side;
 
+import java.util.Objects;
+
 /**
  * Eşleştirme motoru. Tek bir sembol (ör. BTC/TRY) için çalışır.
  *
@@ -24,6 +26,7 @@ import com.exchange.engine.model.Side;
  */
 public final class MatchingEngine {
 
+    private final String symbol;
     private final OrderBook book;
     private final EventListener listener;
 
@@ -31,9 +34,14 @@ public final class MatchingEngine {
     private long nextTradeId = 1;
     private long nextSequence = 1;
 
-    public MatchingEngine(OrderBook book, EventListener listener) {
-        this.book = book;
-        this.listener = listener;
+    public MatchingEngine(String symbol, OrderBook book, EventListener listener) {
+        this.symbol = Objects.requireNonNull(symbol, "symbol");
+        this.book = Objects.requireNonNull(book, "book");
+        this.listener = Objects.requireNonNull(listener, "listener");
+    }
+
+    public String symbol() {
+        return symbol;
     }
 
     public OrderBook book() {
@@ -43,23 +51,25 @@ public final class MatchingEngine {
     /**
      * Yeni bir emri işler ve ona verilen orderId'yi döndürür (reddedilse bile id verilir).
      *
-     * Üretilmesi gereken olaylar, SIRASIYLA:
+     * Üretilen olaylar, SIRASIYLA (hepsi cmd.timestamp() ile damgalanır):
      *   Geçersizse: OrderRejected                                  (başka hiçbir şey olmaz)
      *   Geçerliyse: OrderAccepted
      *               → her eşleşme için TradeExecuted
-     *               → LIMIT ve kalan > 0 ise:  OrderRested   (ve deftere eklenir)
-     *               → MARKET ve kalan > 0 ise: OrderCancelled(NO_LIQUIDITY) (deftere EKLENMEZ)
+     *               → self-trade'e takıldıysa:  OrderCancelled(SELF_TRADE_PREVENTION) (deftere EKLENMEZ)
+     *               → LIMIT ve kalan > 0 ise:   OrderRested   (ve deftere eklenir)
+     *               → MARKET ve kalan > 0 ise:  OrderCancelled(NO_LIQUIDITY) (deftere EKLENMEZ)
      */
     public long submit(NewOrderCommand cmd) {
         long orderId = nextOrderId++;
+        long ts = cmd.timestamp();
 
         // 1 - Doğrulama. Reddedilen emir sequence tüketmez, deftere dokunmaz.
         if (cmd.quantity() <= 0) {
-            listener.onEvent(new OrderRejected(orderId, cmd.accountId(), RejectReason.INVALID_QUANTITY));
+            listener.onEvent(new OrderRejected(symbol, ts, orderId, cmd.accountId(), RejectReason.INVALID_QUANTITY));
             return orderId;
         }
         if (cmd.type() == OrderType.LIMIT && cmd.price() <= 0) {
-            listener.onEvent(new OrderRejected(orderId, cmd.accountId(), RejectReason.INVALID_PRICE));
+            listener.onEvent(new OrderRejected(symbol, ts, orderId, cmd.accountId(), RejectReason.INVALID_PRICE));
             return orderId;
         }
 
@@ -67,19 +77,24 @@ public final class MatchingEngine {
         long price = cmd.type() == OrderType.MARKET ? 0L : cmd.price();
         Order order = new Order(orderId, cmd.accountId(), cmd.side(), cmd.type(),
                 price, cmd.quantity(), nextSequence++);
-        listener.onEvent(new OrderAccepted(orderId, order.accountId(), order.side(), order.type(),
+        listener.onEvent(new OrderAccepted(symbol, ts, orderId, order.accountId(), order.side(), order.type(),
                 order.price(), order.originalQuantity(), order.sequence()));
 
         // 3 - Eşleştirme
-        match(order);
+        boolean selfTradeStopped = match(order, ts);
 
         // 4 - Kalan miktar
         if (!order.isFilled()) {
-            if (order.type() == OrderType.LIMIT) {
+            if (selfTradeStopped) {
+                listener.onEvent(new OrderCancelled(symbol, ts, orderId, order.remainingQuantity(),
+                        CancelReason.SELF_TRADE_PREVENTION));
+            } else if (order.type() == OrderType.LIMIT) {
                 book.add(order);
-                listener.onEvent(new OrderRested(orderId, order.side(), order.price(), order.remainingQuantity()));
+                listener.onEvent(new OrderRested(symbol, ts, orderId, order.side(), order.price(),
+                        order.remainingQuantity()));
             } else {
-                listener.onEvent(new OrderCancelled(orderId, order.remainingQuantity(), CancelReason.NO_LIQUIDITY));
+                listener.onEvent(new OrderCancelled(symbol, ts, orderId, order.remainingQuantity(),
+                        CancelReason.NO_LIQUIDITY));
             }
         }
         return orderId;
@@ -91,23 +106,30 @@ public final class MatchingEngine {
      * Döngü mantığı:
      *   taker dolmadığı sürece VE karşı taraf boş olmadığı sürece VE fiyatlar kesiştiği sürece:
      *     - karşı tarafın en iyi emrini al (peekBest)
+     *     - maker aynı hesaba aitse DUR (self-trade önleme): o ana kadarki işlemler geçerli,
+     *       taker'ın kalanını submit iptal eder, maker'a dokunulmaz
      *     - eşleşen miktar = ikisinin kalanının küçüğü
      *     - ikisine de fill(miktar)
      *     - TradeExecuted yayınla. FİYAT = MAKER'IN FİYATI (taker'ın değil!)
      *     - maker dolduysa defterden çıkar (pollBest)
      *
      * Dikkat: Kısmen dolan maker defterde YERİNDE kalır, sırasını kaybetmez.
+     *
+     * @return self-trade yüzünden durduysa true
      */
-    private void match(Order taker) {
+    private boolean match(Order taker, long ts) {
         Side opposite = taker.side().opposite();
         while (!taker.isFilled()
                 && !book.isEmpty(opposite)
                 && crosses(taker, book.bestPrice(opposite))) {
             Order maker = book.peekBest(opposite);
+            if (maker.accountId() == taker.accountId()) {
+                return true;
+            }
             long qty = Math.min(taker.remainingQuantity(), maker.remainingQuantity());
             maker.fill(qty);
             taker.fill(qty);
-            listener.onEvent(new TradeExecuted(nextTradeId++,
+            listener.onEvent(new TradeExecuted(symbol, ts, nextTradeId++,
                     maker.orderId(), taker.orderId(),
                     maker.accountId(), taker.accountId(),
                     taker.side(), maker.price(), qty));
@@ -115,6 +137,7 @@ public final class MatchingEngine {
                 book.pollBest(opposite);
             }
         }
+        return false;
     }
 
     /**
@@ -138,11 +161,13 @@ public final class MatchingEngine {
      *   Yoksa (hiç olmamış, dolmuş veya zaten iptal edilmiş): CancelRejected(UNKNOWN_ORDER)
      */
     public void cancel(CancelCommand cmd) {
+        long ts = cmd.timestamp();
         Order removed = book.remove(cmd.orderId());
         if (removed == null) {
-            listener.onEvent(new CancelRejected(cmd.orderId(), RejectReason.UNKNOWN_ORDER));
+            listener.onEvent(new CancelRejected(symbol, ts, cmd.orderId(), RejectReason.UNKNOWN_ORDER));
             return;
         }
-        listener.onEvent(new OrderCancelled(removed.orderId(), removed.remainingQuantity(), CancelReason.USER_REQUESTED));
+        listener.onEvent(new OrderCancelled(symbol, ts, removed.orderId(), removed.remainingQuantity(),
+                CancelReason.USER_REQUESTED));
     }
 }

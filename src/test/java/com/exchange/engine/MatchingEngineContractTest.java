@@ -28,6 +28,10 @@ public abstract class MatchingEngineContractTest {
 
     static final long AYSE = 1, BURAK = 2, CAN = 3;
 
+    /** Testlerde sembol ve komut zamanı sabit; zamanın taşındığını ayrı testler kontrol eder. */
+    static final String SYM = "BTC-TRY";
+    static final long T = 1_700_000_000_000L;
+
     RecordingListener events;
     MatchingEngine engine;
     OrderBook book;
@@ -36,15 +40,15 @@ public abstract class MatchingEngineContractTest {
     void setUp() {
         events = new RecordingListener();
         book = newBook();
-        engine = new MatchingEngine(book, events);
+        engine = new MatchingEngine(SYM, book, events);
     }
 
     long limit(long acc, com.exchange.engine.model.Side side, long price, long qty) {
-        return engine.submit(NewOrderCommand.limit(acc, side, price, qty));
+        return engine.submit(NewOrderCommand.limit(T, acc, side, price, qty));
     }
 
     long market(long acc, com.exchange.engine.model.Side side, long qty) {
-        return engine.submit(NewOrderCommand.market(acc, side, qty));
+        return engine.submit(NewOrderCommand.market(T, acc, side, qty));
     }
 
     List<TradeExecuted> trades() {
@@ -62,8 +66,8 @@ public abstract class MatchingEngineContractTest {
             long id = limit(AYSE, BUY, 100, 10);
 
             assertEquals(List.of(
-                    new OrderAccepted(id, AYSE, BUY, OrderType.LIMIT, 100, 10, 1),
-                    new OrderRested(id, BUY, 100, 10)
+                    new OrderAccepted(SYM, T, id, AYSE, BUY, OrderType.LIMIT, 100, 10, 1),
+                    new OrderRested(SYM, T, id, BUY, 100, 10)
             ), events.all());
             assertEquals(100, book.bestPrice(BUY));
             BookInvariants.check(book);
@@ -105,8 +109,8 @@ public abstract class MatchingEngineContractTest {
             long buy = limit(BURAK, BUY, 100, 10);
 
             assertEquals(List.of(
-                    new OrderAccepted(buy, BURAK, BUY, OrderType.LIMIT, 100, 10, 2),
-                    new TradeExecuted(1, sell, buy, AYSE, BURAK, BUY, 100, 10)
+                    new OrderAccepted(SYM, T, buy, BURAK, BUY, OrderType.LIMIT, 100, 10, 2),
+                    new TradeExecuted(SYM, T, 1, sell, buy, AYSE, BURAK, BUY, 100, 10)
             ), events.all());
             assertTrue(book.isEmpty(BUY));
             assertTrue(book.isEmpty(SELL));
@@ -141,9 +145,9 @@ public abstract class MatchingEngineContractTest {
             long buy = limit(BURAK, BUY, 100, 10);
 
             assertEquals(List.of(
-                    new OrderAccepted(buy, BURAK, BUY, OrderType.LIMIT, 100, 10, 2),
-                    new TradeExecuted(1, sell, buy, AYSE, BURAK, BUY, 100, 4),
-                    new OrderRested(buy, BUY, 100, 6)
+                    new OrderAccepted(SYM, T, buy, BURAK, BUY, OrderType.LIMIT, 100, 10, 2),
+                    new TradeExecuted(SYM, T, 1, sell, buy, AYSE, BURAK, BUY, 100, 4),
+                    new OrderRested(SYM, T, buy, BUY, 100, 6)
             ), events.all());
             assertTrue(book.isEmpty(SELL));
             assertEquals(6, book.quantityAt(BUY, 100));
@@ -173,8 +177,8 @@ public abstract class MatchingEngineContractTest {
             long buy = limit(BURAK, BUY, 101, 25);
 
             assertEquals(List.of(
-                    new TradeExecuted(1, s100, buy, AYSE, BURAK, BUY, 100, 10),
-                    new TradeExecuted(2, s101, buy, AYSE, BURAK, BUY, 101, 10)
+                    new TradeExecuted(SYM, T, 1, s100, buy, AYSE, BURAK, BUY, 100, 10),
+                    new TradeExecuted(SYM, T, 2, s101, buy, AYSE, BURAK, BUY, 101, 10)
             ), trades());
             assertEquals(101, book.bestPrice(BUY), "Kalan 5 adet 101'den deftere yazılmalı");
             assertEquals(5, book.quantityAt(BUY, 101));
@@ -233,9 +237,9 @@ public abstract class MatchingEngineContractTest {
             long buy = market(BURAK, BUY, 8);
 
             assertEquals(List.of(
-                    new OrderAccepted(buy, BURAK, BUY, OrderType.MARKET, 0, 8, 3),
-                    new TradeExecuted(1, s100, buy, AYSE, BURAK, BUY, 100, 5),
-                    new TradeExecuted(2, s101, buy, AYSE, BURAK, BUY, 101, 3)
+                    new OrderAccepted(SYM, T, buy, BURAK, BUY, OrderType.MARKET, 0, 8, 3),
+                    new TradeExecuted(SYM, T, 1, s100, buy, AYSE, BURAK, BUY, 100, 5),
+                    new TradeExecuted(SYM, T, 2, s101, buy, AYSE, BURAK, BUY, 101, 3)
             ), events.all());
             assertEquals(2, book.quantityAt(SELL, 101));
             BookInvariants.check(book);
@@ -261,7 +265,7 @@ public abstract class MatchingEngineContractTest {
             long buy = market(BURAK, BUY, 10);
 
             assertEquals(3, trades().get(0).quantity());
-            assertEquals(List.of(new OrderCancelled(buy, 7, CancelReason.NO_LIQUIDITY)),
+            assertEquals(List.of(new OrderCancelled(SYM, T, buy, 7, CancelReason.NO_LIQUIDITY)),
                     events.ofType(OrderCancelled.class));
             assertTrue(events.ofType(OrderRested.class).isEmpty());
             assertTrue(book.isEmpty(BUY), "MARKET emir deftere yazılmamalı");
@@ -275,8 +279,8 @@ public abstract class MatchingEngineContractTest {
             long buy = market(BURAK, BUY, 10);
 
             assertEquals(List.of(
-                    new OrderAccepted(buy, BURAK, BUY, OrderType.MARKET, 0, 10, 1),
-                    new OrderCancelled(buy, 10, CancelReason.NO_LIQUIDITY)
+                    new OrderAccepted(SYM, T, buy, BURAK, BUY, OrderType.MARKET, 0, 10, 1),
+                    new OrderCancelled(SYM, T, buy, 10, CancelReason.NO_LIQUIDITY)
             ), events.all());
             assertEquals(0, book.orderCount());
         }
@@ -292,9 +296,9 @@ public abstract class MatchingEngineContractTest {
         void cancelResting() {
             long id = limit(AYSE, BUY, 100, 10);
             events.clear();
-            engine.cancel(new CancelCommand(id));
+            engine.cancel(new CancelCommand(T, id));
 
-            assertEquals(List.of(new OrderCancelled(id, 10, CancelReason.USER_REQUESTED)), events.all());
+            assertEquals(List.of(new OrderCancelled(SYM, T, id, 10, CancelReason.USER_REQUESTED)), events.all());
             assertTrue(book.isEmpty(BUY));
             assertNull(book.get(id));
         }
@@ -303,7 +307,7 @@ public abstract class MatchingEngineContractTest {
         @DisplayName("İptal edilen emirle artık eşleşme olmaz")
         void cancelledOrderDoesNotTrade() {
             long sell = limit(AYSE, SELL, 100, 10);
-            engine.cancel(new CancelCommand(sell));
+            engine.cancel(new CancelCommand(T, sell));
             limit(BURAK, BUY, 100, 10);
 
             assertTrue(trades().isEmpty());
@@ -316,9 +320,9 @@ public abstract class MatchingEngineContractTest {
             long sell = limit(AYSE, SELL, 100, 10);
             limit(BURAK, BUY, 100, 4);
             events.clear();
-            engine.cancel(new CancelCommand(sell));
+            engine.cancel(new CancelCommand(T, sell));
 
-            assertEquals(List.of(new OrderCancelled(sell, 6, CancelReason.USER_REQUESTED)), events.all());
+            assertEquals(List.of(new OrderCancelled(SYM, T, sell, 6, CancelReason.USER_REQUESTED)), events.all());
         }
 
         @Test
@@ -326,9 +330,9 @@ public abstract class MatchingEngineContractTest {
         void cancelUnknown() {
             limit(AYSE, BUY, 100, 10);
             events.clear();
-            engine.cancel(new CancelCommand(999));
+            engine.cancel(new CancelCommand(T, 999));
 
-            assertEquals(List.of(new CancelRejected(999, RejectReason.UNKNOWN_ORDER)), events.all());
+            assertEquals(List.of(new CancelRejected(SYM, T, 999, RejectReason.UNKNOWN_ORDER)), events.all());
             assertEquals(1, book.orderCount());
         }
 
@@ -338,20 +342,110 @@ public abstract class MatchingEngineContractTest {
             long sell = limit(AYSE, SELL, 100, 10);
             limit(BURAK, BUY, 100, 10);
             events.clear();
-            engine.cancel(new CancelCommand(sell));
+            engine.cancel(new CancelCommand(T, sell));
 
-            assertEquals(List.of(new CancelRejected(sell, RejectReason.UNKNOWN_ORDER)), events.all());
+            assertEquals(List.of(new CancelRejected(SYM, T, sell, RejectReason.UNKNOWN_ORDER)), events.all());
         }
 
         @Test
         @DisplayName("Aynı emri iki kez iptal: ikincisi reddedilir")
         void doubleCancel() {
             long id = limit(AYSE, BUY, 100, 10);
-            engine.cancel(new CancelCommand(id));
+            engine.cancel(new CancelCommand(T, id));
             events.clear();
-            engine.cancel(new CancelCommand(id));
+            engine.cancel(new CancelCommand(T, id));
 
-            assertEquals(List.of(new CancelRejected(id, RejectReason.UNKNOWN_ORDER)), events.all());
+            assertEquals(List.of(new CancelRejected(SYM, T, id, RejectReason.UNKNOWN_ORDER)), events.all());
+        }
+    }
+
+    // ------------------------------------------------------------------
+    @Nested
+    @DisplayName("Self-trade önleme")
+    class SelfTrade {
+
+        @Test
+        @DisplayName("Gelen emir aynı hesabın bekleyen emrine denk gelirse işlem olmaz, kalanı iptal edilir")
+        void selfTradeOnFirstContact() {
+            long sell = limit(AYSE, SELL, 100, 10);
+            events.clear();
+            long buy = limit(AYSE, BUY, 100, 5);
+
+            assertEquals(List.of(
+                    new OrderAccepted(SYM, T, buy, AYSE, BUY, OrderType.LIMIT, 100, 5, 2),
+                    new OrderCancelled(SYM, T, buy, 5, CancelReason.SELF_TRADE_PREVENTION)
+            ), events.all());
+            assertTrue(book.isEmpty(BUY), "Self-trade'e takılan LIMIT emrin kalanı deftere yazılmamalı");
+            assertEquals(10, book.quantityAt(SELL, 100), "Bekleyen emre dokunulmamalı");
+            assertEquals(sell, book.peekBest(SELL).orderId());
+            BookInvariants.check(book);
+        }
+
+        @Test
+        @DisplayName("Süpürürken kendi emrine gelince durur: önceki işlemler geçerli, sadece kalan iptal")
+        void selfTradeMidSweepKeepsEarlierTrades() {
+            long other = limit(BURAK, SELL, 100, 4);
+            long own = limit(AYSE, SELL, 100, 10);   // aynı seviyede, BURAK'ın arkasında
+            long cheap = limit(CAN, SELL, 99, 3);
+            events.clear();
+            long buy = limit(AYSE, BUY, 101, 20);
+
+            assertEquals(List.of(
+                    new OrderAccepted(SYM, T, buy, AYSE, BUY, OrderType.LIMIT, 101, 20, 4),
+                    new TradeExecuted(SYM, T, 1, cheap, buy, CAN, AYSE, BUY, 99, 3),
+                    new TradeExecuted(SYM, T, 2, other, buy, BURAK, AYSE, BUY, 100, 4),
+                    new OrderCancelled(SYM, T, buy, 13, CancelReason.SELF_TRADE_PREVENTION)
+            ), events.all());
+            assertTrue(book.isEmpty(BUY));
+            assertEquals(own, book.peekBest(SELL).orderId());
+            assertEquals(10, book.quantityAt(SELL, 100));
+            BookInvariants.check(book);
+        }
+
+        @Test
+        @DisplayName("MARKET emirde de geçerli; iptal sebebi NO_LIQUIDITY değil SELF_TRADE_PREVENTION")
+        void selfTradeMarketOrder() {
+            limit(AYSE, BUY, 100, 5);
+            events.clear();
+            long sell = market(AYSE, SELL, 5);
+
+            assertTrue(trades().isEmpty());
+            assertEquals(List.of(new OrderCancelled(SYM, T, sell, 5, CancelReason.SELF_TRADE_PREVENTION)),
+                    events.ofType(OrderCancelled.class));
+            assertEquals(5, book.quantityAt(BUY, 100));
+            BookInvariants.check(book);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    @Nested
+    @DisplayName("Zaman ve sembol")
+    class TimeAndSymbol {
+
+        @Test
+        @DisplayName("Her olay, onu doğuran komutun zamanını ve motorun sembolünü taşır")
+        void eventsCarryCommandTimestamp() {
+            long sell = engine.submit(NewOrderCommand.limit(1_000, AYSE, SELL, 100, 10));
+            long buy = engine.submit(NewOrderCommand.limit(2_000, BURAK, BUY, 100, 4));
+            engine.cancel(new CancelCommand(3_000, sell));
+
+            assertEquals(List.of(
+                    new OrderAccepted(SYM, 1_000, sell, AYSE, SELL, OrderType.LIMIT, 100, 10, 1),
+                    new OrderRested(SYM, 1_000, sell, SELL, 100, 10),
+                    new OrderAccepted(SYM, 2_000, buy, BURAK, BUY, OrderType.LIMIT, 100, 4, 2),
+                    new TradeExecuted(SYM, 2_000, 1, sell, buy, AYSE, BURAK, BUY, 100, 4),
+                    new OrderCancelled(SYM, 3_000, sell, 6, CancelReason.USER_REQUESTED)
+            ), events.all());
+        }
+
+        @Test
+        @DisplayName("Öncelik timestamp'e değil sequence'e göre: geç damgalı ama önce gelen emir önce eşleşir")
+        void priorityIgnoresTimestamp() {
+            long first = engine.submit(NewOrderCommand.limit(5_000, AYSE, SELL, 100, 10));
+            engine.submit(NewOrderCommand.limit(1_000, BURAK, SELL, 100, 10));   // daha erken damga, ama sonra geldi
+            limit(CAN, BUY, 100, 10);
+
+            assertEquals(first, trades().get(0).makerOrderId());
         }
     }
 
@@ -367,8 +461,8 @@ public abstract class MatchingEngineContractTest {
             long b = market(AYSE, SELL, -5);
 
             assertEquals(List.of(
-                    new OrderRejected(a, AYSE, RejectReason.INVALID_QUANTITY),
-                    new OrderRejected(b, AYSE, RejectReason.INVALID_QUANTITY)
+                    new OrderRejected(SYM, T, a, AYSE, RejectReason.INVALID_QUANTITY),
+                    new OrderRejected(SYM, T, b, AYSE, RejectReason.INVALID_QUANTITY)
             ), events.all());
             assertEquals(0, book.orderCount());
         }
@@ -380,8 +474,8 @@ public abstract class MatchingEngineContractTest {
             long b = limit(AYSE, SELL, -1, 10);
 
             assertEquals(List.of(
-                    new OrderRejected(a, AYSE, RejectReason.INVALID_PRICE),
-                    new OrderRejected(b, AYSE, RejectReason.INVALID_PRICE)
+                    new OrderRejected(SYM, T, a, AYSE, RejectReason.INVALID_PRICE),
+                    new OrderRejected(SYM, T, b, AYSE, RejectReason.INVALID_PRICE)
             ), events.all());
         }
 

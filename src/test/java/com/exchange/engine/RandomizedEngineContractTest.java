@@ -32,6 +32,7 @@ public abstract class RandomizedEngineContractTest {
         OrderType type;
         Side side;
         long limitPrice;
+        long accountId;
     }
 
     @ParameterizedTest(name = "seed={0}")
@@ -43,11 +44,14 @@ public abstract class RandomizedEngineContractTest {
         List<Long> knownIds = new ArrayList<>();
 
         OrderBook book = newBook();
-        MatchingEngine engine = new MatchingEngine(book, event -> {
+        long[] now = {0};
+        MatchingEngine engine = new MatchingEngine("BTC-TRY", book, event -> {
+            assertEquals("BTC-TRY", event.symbol());
+            assertEquals(now[0], event.timestamp(), "Olay, komutun zamanını taşımalı");
             switch (event) {
                 case OrderAccepted a -> {
                     Ledger l = new Ledger();
-                    l.original = a.quantity(); l.type = a.type(); l.side = a.side(); l.limitPrice = a.price();
+                    l.original = a.quantity(); l.type = a.type(); l.side = a.side(); l.limitPrice = a.price(); l.accountId = a.accountId();
                     assertNull(ledgers.put(a.orderId(), l), "Aynı orderId iki kez kabul edildi");
                 }
                 case TradeExecuted t -> {
@@ -56,6 +60,7 @@ public abstract class RandomizedEngineContractTest {
                     Ledger taker = ledgers.get(t.takerOrderId());
                     assertNotNull(maker); assertNotNull(taker);
                     assertNotEquals(maker.side, taker.side, "Aynı yöndeki emirler eşleşti");
+                    assertNotEquals(maker.accountId, taker.accountId, "Self-trade gerçekleşti");
                     assertEquals(maker.limitPrice, t.price(), "İşlem fiyatı maker'ın fiyatı olmalı");
                     if (taker.type == OrderType.LIMIT) {
                         if (taker.side == Side.BUY) assertTrue(t.price() <= taker.limitPrice, "Alıcı limitinden pahalıya aldı");
@@ -72,22 +77,23 @@ public abstract class RandomizedEngineContractTest {
         });
 
         for (int step = 0; step < 5_000; step++) {
+            now[0] = 1_000L * step;
             int dice = rnd.nextInt(100);
             if (dice < 20 && !knownIds.isEmpty()) {
                 // %20 iptal (bazen artık defterde olmayan bir emir için)
-                engine.cancel(new CancelCommand(knownIds.get(rnd.nextInt(knownIds.size()))));
+                engine.cancel(new CancelCommand(now[0], knownIds.get(rnd.nextInt(knownIds.size()))));
             } else if (dice < 30) {
                 // %10 piyasa emri
                 Side side = rnd.nextBoolean() ? Side.BUY : Side.SELL;
-                knownIds.add(engine.submit(NewOrderCommand.market(rnd.nextInt(10), side, 1 + rnd.nextInt(50))));
+                knownIds.add(engine.submit(NewOrderCommand.market(now[0], rnd.nextInt(10), side, 1 + rnd.nextInt(50))));
             } else if (dice < 32) {
                 // %2 geçersiz emir
-                knownIds.add(engine.submit(NewOrderCommand.limit(1, Side.BUY, rnd.nextInt(2) - 1, rnd.nextInt(3) - 1)));
+                knownIds.add(engine.submit(NewOrderCommand.limit(now[0], 1, Side.BUY, rnd.nextInt(2) - 1, rnd.nextInt(3) - 1)));
             } else {
                 // geri kalanı: 90-110 arası fiyatlarla limit emir
                 Side side = rnd.nextBoolean() ? Side.BUY : Side.SELL;
                 long price = 90 + rnd.nextInt(21);
-                knownIds.add(engine.submit(NewOrderCommand.limit(rnd.nextInt(10), side, price, 1 + rnd.nextInt(50))));
+                knownIds.add(engine.submit(NewOrderCommand.limit(now[0], rnd.nextInt(10), side, price, 1 + rnd.nextInt(50))));
             }
 
             BookInvariants.check(book);

@@ -51,31 +51,32 @@
 | 5 | Mesajlaşma | **Kafka** (Midas da kullanıyor). Yerelde Docker ile tek broker, KRaft modu |
 | 6 | Journal / replay | Kafka `orders` topic'i + periyodik snapshot |
 | 7 | Odak | Motor sağlam ama sade; **asıl derinlik data science tarafında** |
+| 8 | Self-trade | Gelen emir aynı hesabın bekleyen emrine denk gelince durur: o ana kadarki işlemler geçerli, kalanı `SELF_TRADE_PREVENTION` ile iptal edilir, bekleyen emre dokunulmaz. Wash trading bu yüzden en az iki hesapla yapılmak zorunda (B4 graf özellikleri için önemli) |
+| 9 | Zaman | Komutla dışarıdan gelir (epoch ms). Her olay, onu doğuran komutun zamanını taşır. Öncelik timestamp ile değil `sequence` ile belirlenir |
 
 ## Hâlâ açık olan kararlar
 - [ ] Mesaj formatı: JSON (kolay, okunur) mu, Avro/Protobuf (hızlı, şemalı) mu? → **Öneri: JSON ile başla**
 - [ ] Topic'i sembole göre bölmek (partition key = sembol): tek sembolle başlıyoruz, sonra karar veririz
-- [ ] Self-trade kuralı (aynı hesabın emirleri birbiriyle eşleşirse): öneri, gelen emir iptal edilsin. Wash trading tespiti açısından da önemli bir tartışma konusu.
 
 ---
 
 ## Bölüm A — Java motoru çekirdeği (~1,5 hafta)
 
-### A1 — Çekirdek ✏️ *şu an burada*
-- [ ] `TreeMapOrderBook`
-- [ ] `MatchingEngine`: limit, piyasa, iptal, kısmi eşleşme, fiyat-zaman önceliği
-- [ ] 42 test yeşil
+### A1 — Çekirdek ✅
+- [x] `TreeMapOrderBook`
+- [x] `MatchingEngine`: limit, piyasa, iptal, kısmi eşleşme, fiyat-zaman önceliği
+- [x] 42 test yeşil
 
-### A2 — Olaylara zaman ve sembol bilgisi
-- [ ] Olaylara `timestamp` ekle. Dikkat: motorun **içinde** sistem saati okunmaz. Zaman, komutla birlikte dışarıdan gelir. Yoksa replay farklı sonuç verir (determinizm).
-- [ ] Olaylara `symbol` ekle
-- [ ] (Opsiyonel) Self-trade önleme
+### A2 — Olaylara zaman ve sembol bilgisi ✅
+- [x] Olaylara `timestamp` ekle. Dikkat: motorun **içinde** sistem saati okunmaz. Zaman, komutla birlikte dışarıdan gelir. Yoksa replay farklı sonuç verir (determinizm).
+- [x] Olaylara `symbol` ekle (motor sembolü constructor’dan alır)
+- [x] Self-trade önleme (+3 test; zaman/sembol için +2 test → toplam 47)
 
 ---
 
 ## Bölüm K — Kafka entegrasyonu (~1-1,5 hafta)
 
-### K1 — Altyapı
+### K1 — Altyapı ✏️ *sıradaki*
 - [ ] `docker-compose.yml`: tek Kafka broker (KRaft modu, Zookeeper'sız) + Kafka UI (topic'leri tarayıcıdan görmek için)
 - [ ] Topic'ler: `orders`, `engine-events`
 
