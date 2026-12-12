@@ -11,7 +11,7 @@ import java.util.List;
  *
  * Bu arayüzün iki uygulaması olacak:
  *   1. TreeMapOrderBook : basit, doğruluk referansı (A1)
- *   2. ArrayOrderBook   : hızlı, dizi tabanlı (A2)
+ *   2. ArrayOrderBook   : hızlı, dizi tabanlı (Bölüm D, opsiyonel)
  * İkisi de aynı testleri geçmek zorunda.
  *
  * Sıralama kuralları:

@@ -4,9 +4,11 @@ import com.exchange.engine.model.Order;
 import com.exchange.engine.model.Side;
 
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.TreeMap;
 
 /**
@@ -36,73 +38,90 @@ public final class TreeMapOrderBook implements OrderBook {
 
     @Override
     public void add(Order order) {
-        // TODO:
-        //  1. orderId zaten ordersById'de varsa IllegalStateException fırlat
-        //  2. Emrin tarafındaki map'te, emrin fiyatı için kuyruk yoksa oluştur (ipucu: computeIfAbsent)
-        //  3. Emri kuyruğun SONUNA ekle (FIFO)
-        //  4. ordersById'ye ekle
-        throw new UnsupportedOperationException("TODO: add");
+        if (ordersById.containsKey(order.orderId())) {
+            throw new IllegalStateException("Emir zaten defterde: orderId=" + order.orderId());
+        }
+        sideMap(order.side())
+                .computeIfAbsent(order.price(), p -> new ArrayDeque<>())
+                .addLast(order);
+        ordersById.put(order.orderId(), order);
     }
 
     @Override
     public long bestPrice(Side side) {
-        // TODO: map boşsa NO_PRICE, değilse ilk anahtar (firstKey)
-        throw new UnsupportedOperationException("TODO: bestPrice");
+        TreeMap<Long, ArrayDeque<Order>> map = sideMap(side);
+        return map.isEmpty() ? NO_PRICE : map.firstKey();
     }
 
     @Override
     public Order peekBest(Side side) {
-        // TODO: en iyi seviyedeki kuyruğun ilk elemanı (silmeden). Taraf boşsa null.
-        throw new UnsupportedOperationException("TODO: peekBest");
+        Map.Entry<Long, ArrayDeque<Order>> best = sideMap(side).firstEntry();
+        return best == null ? null : best.getValue().peekFirst();
     }
 
     @Override
     public Order pollBest(Side side) {
-        // TODO:
-        //  1. Taraf boşsa null döndür
-        //  2. En iyi seviyedeki kuyruğun ilk emrini çıkar
-        //  3. Kuyruk boşaldıysa SEVİYEYİ de map'ten sil  ← unutulursa bestPrice yanlış döner
-        //  4. ordersById'den de çıkar                      ← unutulursa get()/remove() hayalet emir bulur
-        throw new UnsupportedOperationException("TODO: pollBest");
+        TreeMap<Long, ArrayDeque<Order>> map = sideMap(side);
+        Map.Entry<Long, ArrayDeque<Order>> best = map.firstEntry();
+        if (best == null) {
+            return null;
+        }
+        ArrayDeque<Order> queue = best.getValue();
+        Order order = queue.pollFirst();
+        if (queue.isEmpty()) {
+            map.remove(best.getKey());
+        }
+        ordersById.remove(order.orderId());
+        return order;
     }
 
     @Override
     public Order remove(long orderId) {
-        // TODO:
-        //  1. ordersById'den çıkar; yoksa null döndür
-        //  2. Emrin tarafındaki map'ten, emrin fiyatındaki kuyruğu bul ve emri o kuyruktan çıkar
-        //  3. Kuyruk boşaldıysa seviyeyi sil
+        Order order = ordersById.remove(orderId);
+        if (order == null) {
+            return null;
+        }
         // Not: ArrayDeque.remove(obj) O(n). Referans sürüm için sorun değil; ArrayOrderBook'ta bunu O(1) yapacağız.
-        throw new UnsupportedOperationException("TODO: remove");
+        TreeMap<Long, ArrayDeque<Order>> map = sideMap(order.side());
+        ArrayDeque<Order> queue = map.get(order.price());
+        queue.remove(order);
+        if (queue.isEmpty()) {
+            map.remove(order.price());
+        }
+        return order;
     }
 
     @Override
     public Order get(long orderId) {
-        // TODO
-        throw new UnsupportedOperationException("TODO: get");
+        return ordersById.get(orderId);
     }
 
     @Override
     public long quantityAt(Side side, long price) {
-        // TODO: o seviyedeki emirlerin remainingQuantity toplamı; seviye yoksa 0
-        throw new UnsupportedOperationException("TODO: quantityAt");
+        ArrayDeque<Order> queue = sideMap(side).get(price);
+        if (queue == null) {
+            return 0;
+        }
+        long total = 0;
+        for (Order order : queue) {
+            total += order.remainingQuantity();
+        }
+        return total;
     }
 
     @Override
     public List<Long> priceLevels(Side side) {
-        // TODO: map'in anahtarları, sırasıyla, YENİ bir listede (map zaten doğru sıralı)
-        throw new UnsupportedOperationException("TODO: priceLevels");
+        return new ArrayList<>(sideMap(side).keySet());
     }
 
     @Override
     public List<Order> ordersAt(Side side, long price) {
-        // TODO: o seviyedeki kuyruğun kopyası (new ArrayList<>(kuyruk)); seviye yoksa List.of()
-        throw new UnsupportedOperationException("TODO: ordersAt");
+        ArrayDeque<Order> queue = sideMap(side).get(price);
+        return queue == null ? List.of() : new ArrayList<>(queue);
     }
 
     @Override
     public int orderCount() {
-        // TODO
-        throw new UnsupportedOperationException("TODO: orderCount");
+        return ordersById.size();
     }
 }
