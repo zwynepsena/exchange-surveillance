@@ -53,10 +53,11 @@
 | 7 | Odak | Motor sağlam ama sade; **asıl derinlik data science tarafında** |
 | 8 | Self-trade | Gelen emir aynı hesabın bekleyen emrine denk gelince durur: o ana kadarki işlemler geçerli, kalanı `SELF_TRADE_PREVENTION` ile iptal edilir, bekleyen emre dokunulmaz. Wash trading bu yüzden en az iki hesapla yapılmak zorunda (B4 graf özellikleri için önemli) |
 | 9 | Zaman | Komutla dışarıdan gelir (epoch ms). Her olay, onu doğuran komutun zamanını taşır. Öncelik timestamp ile değil `sequence` ile belirlenir |
+| 10 | Mesaj formatı | **JSON.** Kurallar: (1) fiyat ve miktar JSON’da da tam sayı (`10000000`, `10000000.0` değil; Python’da float’a çevrilmez), (2) her mesajda `"type"` alanı (`"TradeExecuted"` vb.), (3) her mesajda `"v": 1` (format sürümü), (4) Kafka key = sembol. Emir türü çakışmasın diye `OrderType` JSON’da `"orderType"` adıyla yazılır |
+| 11 | Partition | Şimdilik topic başına 1 partition (tek sembol). Key zaten sembol olduğu için çok sembole geçince partition sayısı artırılabilir |
 
 ## Hâlâ açık olan kararlar
-- [ ] Mesaj formatı: JSON (kolay, okunur) mu, Avro/Protobuf (hızlı, şemalı) mu? → **Öneri: JSON ile başla**
-- [ ] Topic'i sembole göre bölmek (partition key = sembol): tek sembolle başlıyoruz, sonra karar veririz
+- (şu an açık karar yok)
 
 ---
 
@@ -76,11 +77,11 @@
 
 ## Bölüm K — Kafka entegrasyonu (~1-1,5 hafta)
 
-### K1 — Altyapı ✏️ *sıradaki*
-- [ ] `docker-compose.yml`: tek Kafka broker (KRaft modu, Zookeeper'sız) + Kafka UI (topic'leri tarayıcıdan görmek için)
-- [ ] Topic'ler: `orders`, `engine-events`
+### K1 — Altyapı ✅
+- [x] `docker-compose.yml`: tek Kafka broker (KRaft modu, Zookeeper’sız) + Kafka UI (topic’leri tarayıcıdan görmek için)
+- [x] Topic’ler: `orders`, `engine-events` (ikisi de `retention.ms=-1`: journal hiç silinmez)
 
-### K2 — Java tarafı
+### K2 — Java tarafı ✏️ *sıradaki*
 - [ ] JSON ↔ komut/olay dönüşümü (Jackson)
 - [ ] `KafkaEventPublisher implements EventListener`: olayları `engine-events`'e yazar
 - [ ] `KafkaCommandConsumer`: `orders`'tan okur, tek thread'de motora verir
