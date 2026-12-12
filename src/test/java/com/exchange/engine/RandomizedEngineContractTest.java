@@ -1,0 +1,105 @@
+package com.exchange.engine;
+
+import com.exchange.engine.book.OrderBook;
+import com.exchange.engine.command.CancelCommand;
+import com.exchange.engine.command.NewOrderCommand;
+import com.exchange.engine.event.*;
+import com.exchange.engine.model.Order;
+import com.exchange.engine.model.OrderType;
+import com.exchange.engine.model.Side;
+import com.exchange.engine.support.BookInvariants;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+import java.util.*;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/**
+ * Rastgele ama tekrarlanabilir (seed'li) binlerce emir gönderir ve HER adımdan sonra kuralları kontrol eder.
+ * Elle yazılan testlerin aklına gelmeyen durumları yakalar.
+ *
+ * Bir seed'de hata çıkarsa: o seed'i tek başına çalıştır, hatanın olduğu adımı yazdır, küçük bir elle teste çevir.
+ */
+public abstract class RandomizedEngineContractTest {
+
+    protected abstract OrderBook newBook();
+
+    /** Her emrin hayat muhasebesi: original = filled + cancelled + (defterde kalan) olmalı. */
+    private static final class Ledger {
+        long original, filled, cancelled;
+        OrderType type;
+        Side side;
+        long limitPrice;
+    }
+
+    @ParameterizedTest(name = "seed={0}")
+    @ValueSource(longs = {1, 2, 3, 42, 2027})
+    @DisplayName("Rastgele 5.000 komut: kurallar her adımda korunur")
+    void randomCommandsKeepInvariants(long seed) {
+        Random rnd = new Random(seed);
+        Map<Long, Ledger> ledgers = new HashMap<>();
+        List<Long> knownIds = new ArrayList<>();
+
+        OrderBook book = newBook();
+        MatchingEngine engine = new MatchingEngine(book, event -> {
+            switch (event) {
+                case OrderAccepted a -> {
+                    Ledger l = new Ledger();
+                    l.original = a.quantity(); l.type = a.type(); l.side = a.side(); l.limitPrice = a.price();
+                    assertNull(ledgers.put(a.orderId(), l), "Aynı orderId iki kez kabul edildi");
+                }
+                case TradeExecuted t -> {
+                    assertTrue(t.quantity() > 0, "Sıfır miktarlı işlem");
+                    Ledger maker = ledgers.get(t.makerOrderId());
+                    Ledger taker = ledgers.get(t.takerOrderId());
+                    assertNotNull(maker); assertNotNull(taker);
+                    assertNotEquals(maker.side, taker.side, "Aynı yöndeki emirler eşleşti");
+                    assertEquals(maker.limitPrice, t.price(), "İşlem fiyatı maker'ın fiyatı olmalı");
+                    if (taker.type == OrderType.LIMIT) {
+                        if (taker.side == Side.BUY) assertTrue(t.price() <= taker.limitPrice, "Alıcı limitinden pahalıya aldı");
+                        else assertTrue(t.price() >= taker.limitPrice, "Satıcı limitinden ucuza sattı");
+                    }
+                    maker.filled += t.quantity();
+                    taker.filled += t.quantity();
+                }
+                case OrderCancelled c -> ledgers.get(c.orderId()).cancelled += c.cancelledQuantity();
+                case OrderRested r -> assertEquals(OrderType.LIMIT, ledgers.get(r.orderId()).type, "MARKET emir deftere yazıldı");
+                case OrderRejected r -> { }
+                case CancelRejected r -> { }
+            }
+        });
+
+        for (int step = 0; step < 5_000; step++) {
+            int dice = rnd.nextInt(100);
+            if (dice < 20 && !knownIds.isEmpty()) {
+                // %20 iptal (bazen artık defterde olmayan bir emir için)
+                engine.cancel(new CancelCommand(knownIds.get(rnd.nextInt(knownIds.size()))));
+            } else if (dice < 30) {
+                // %10 piyasa emri
+                Side side = rnd.nextBoolean() ? Side.BUY : Side.SELL;
+                knownIds.add(engine.submit(NewOrderCommand.market(rnd.nextInt(10), side, 1 + rnd.nextInt(50))));
+            } else if (dice < 32) {
+                // %2 geçersiz emir
+                knownIds.add(engine.submit(NewOrderCommand.limit(1, Side.BUY, rnd.nextInt(2) - 1, rnd.nextInt(3) - 1)));
+            } else {
+                // geri kalanı: 90-110 arası fiyatlarla limit emir
+                Side side = rnd.nextBoolean() ? Side.BUY : Side.SELL;
+                long price = 90 + rnd.nextInt(21);
+                knownIds.add(engine.submit(NewOrderCommand.limit(rnd.nextInt(10), side, price, 1 + rnd.nextInt(50))));
+            }
+
+            BookInvariants.check(book);
+        }
+
+        // Miktar korunumu: her emir için original = filled + cancelled + defterde kalan
+        for (var e : ledgers.entrySet()) {
+            Order resting = book.get(e.getKey());
+            long remaining = resting == null ? 0 : resting.remainingQuantity();
+            Ledger l = e.getValue();
+            assertEquals(l.original, l.filled + l.cancelled + remaining,
+                    "Miktar korunumu bozuk, orderId=" + e.getKey());
+        }
+    }
+}
