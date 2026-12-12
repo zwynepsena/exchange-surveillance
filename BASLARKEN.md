@@ -42,7 +42,7 @@ src/test/java/com/exchange/engine/
 └── support/BookInvariants.java          defterin HER ZAMAN sağlaması gereken kurallar
 ```
 
-`*ContractTest` sınıfları `abstract`. Hangi defterle çalışacaklarını `TreeMap...Test` sınıfları söylüyor. A2'de `ArrayOrderBook` yazınca sadece 3 küçük sınıf daha ekleyeceğiz, aynı 42 test onu da test edecek.
+`*ContractTest` sınıfları `abstract`. Hangi defterle çalışacaklarını `TreeMap...Test` sınıfları söylüyor. İleride (planda Bölüm D, opsiyonel) `ArrayOrderBook` yazarsak sadece 3 küçük sınıf daha ekleyeceğiz, aynı 42 test onu da test edecek.
 
 ---
 
@@ -90,14 +90,3 @@ mvn test
 - **Olay sırası önemli.** Testler olayları sırasıyla karşılaştırıyor: `OrderAccepted` → `TradeExecuted`'lar → `OrderRested` / `OrderCancelled`.
 - **Sonsuz döngü mü var?** `match` içindeki `while` koşulunu kontrol et: taker dolmuş mu, karşı taraf boş mu, fiyatlar kesişiyor mu?
 - Takıldığın yeri bana yazabilirsin. Önce ipucu veririm, cevabı söylemem 🙂
-
----
-
-## Mülakat için not al
-
-Kodu yazarken şu soruların cevabını bir kenara not et (README'nin "Tasarım kararları" bölümü bunlardan oluşacak):
-- Neden fiyat `long`? Neden `double` değil?
-- Neden aynı fiyatta öncelik için zaman damgası değil `sequence` kullanılıyor?
-- `ordersById` olmasaydı ne olurdu?
-- İşlem fiyatı neden maker'ın fiyatı?
-- Bu sınıf neden thread-safe değil ve bu neden sorun değil?
