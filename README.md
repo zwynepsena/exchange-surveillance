@@ -182,7 +182,7 @@ The full decision log, with the discussion behind each decision, is in [`docs/PL
 |---|---|---|
 | **A**: matching engine | Order book, matching, validation, time and symbol on events, self-trade prevention, idempotency | ✅ done |
 | **K**: Kafka integration | Local Kafka, JSON codec, publisher and consumer, replay-based crash recovery | ✅ done |
-| **B**: market surveillance | **B1** manipulation types and their data traces ✅ · **B2** labelled market simulator (code done, dataset pending) · **B3** feature engineering and EDA · **B4** LightGBM vs. Isolation Forest, graph features, error analysis on market makers · **B5** real-time scoring, SHAP explanations, Streamlit dashboard | in progress |
+| **B**: market surveillance | **B1** manipulation types and their data traces ✅ · **B2** labelled market simulator ✅ · **B3** feature engineering and EDA · **B4** LightGBM vs. Isolation Forest, graph features, error analysis on market makers · **B5** real-time scoring, SHAP explanations, Streamlit dashboard | in progress |
 | **D**: performance (optional) | Array-based order book behind the same contract tests, JMH benchmarks, snapshots | later |
 
 For part B in detail, see the "Bölüm B" section of [`docs/PLAN.md`](docs/PLAN.md) and the domain notes in [`docs/B1-MANIPULASYON.md`](docs/B1-MANIPULASYON.md). Both are in Turkish.
