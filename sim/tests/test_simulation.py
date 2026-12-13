@@ -1,7 +1,7 @@
 import itertools
 
 from marketsim import report
-from marketsim.book_view import BookView
+from marketcore.book_view import BookView
 from marketsim.gateway import LocalGateway, TickTracker
 from marketsim.simulator import DaySimulator, SymbolAlreadyUsed, run_day
 

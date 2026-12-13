@@ -1,8 +1,9 @@
 """
 Book view: rebuilds a symbol's order book ONLY from engine-events (SIMULATION.md §1, decision 5).
 
-The simulator's traders see the market through it, and B3's feature extraction uses the same module, so "the book
-at the moment an order was placed" is computed the same way on both sides. The simulation's internal state
+The simulator's traders (marketsim) see the market through it, and the detector's feature extraction
+(surveillance) uses the same module, so "the book at the moment an order was placed" is computed the same way on
+both sides. The simulation's internal state
 (trader type, reference price, intent) is never accessed here.
 
 Rules:
@@ -17,7 +18,7 @@ import bisect
 from collections import deque
 from dataclasses import dataclass
 
-from .messages import BUY, SELL
+from .protocol import BUY, SELL
 
 
 @dataclass(slots=True)

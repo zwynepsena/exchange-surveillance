@@ -22,20 +22,7 @@ from pathlib import Path
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-EVENT_SCHEMA = pa.schema([
-    ("v", pa.int32()), ("type", pa.string()), ("symbol", pa.string()), ("timestamp", pa.int64()),
-    ("orderId", pa.int64()), ("accountId", pa.int64()), ("clientOrderId", pa.string()),
-    ("side", pa.string()), ("orderType", pa.string()), ("price", pa.int64()), ("quantity", pa.int64()),
-    ("sequence", pa.int64()), ("reason", pa.string()),
-    ("tradeId", pa.int64()), ("makerOrderId", pa.int64()), ("takerOrderId", pa.int64()),
-    ("makerAccountId", pa.int64()), ("takerAccountId", pa.int64()), ("takerSide", pa.string()),
-    ("remainingQuantity", pa.int64()), ("cancelledQuantity", pa.int64()),
-    ("kafka_partition", pa.int32()), ("kafka_offset", pa.int64()),
-])
-
-
-def day_dir(raw: Path, day: int) -> Path:
-    return raw / "events" / f"day={day:03d}"
+from marketcore.rawdata import EVENT_SCHEMA, day_dir  # noqa: F401  (day_dir re-exported)
 
 
 def _now() -> str:

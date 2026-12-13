@@ -20,7 +20,7 @@ import numpy as np
 
 from . import config as cfgmod
 from . import messages
-from .book_view import BookView
+from marketcore.book_view import BookView
 from .gateway import Gateway
 from .messages import BUY
 from .traders import KINDS

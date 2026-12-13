@@ -9,15 +9,11 @@ from __future__ import annotations
 
 import json
 
+from marketcore.protocol import BUY, LIMIT, MARKET, SELL, opposite  # noqa: F401  (re-exported)
+
 VERSION = 1
-BUY, SELL = "BUY", "SELL"
-LIMIT, MARKET = "LIMIT", "MARKET"
 
 _INT_FIELDS = ("v", "timestamp", "accountId", "price", "quantity", "orderId")
-
-
-def opposite(side: str) -> str:
-    return SELL if side == BUY else BUY
 
 
 def new_order(symbol: str, ts: int, account_id: int, client_order_id: str, side: str, order_type: str,
