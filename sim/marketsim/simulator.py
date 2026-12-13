@@ -1,15 +1,16 @@
 """
-Bir günün simülasyonu: tick bazlı lockstep (SIMULATION.md §1).
+Simulation of one day: tick-based lockstep (SIMULATION.md §1).
 
-Her tick:
-  1. referans fiyat adımı (random walk)
-  2. trader'lar seed'li karıştırılmış sırayla karar verir (hepsi aynı, tick öncesi defteri görür)
-  3. komutlar motora gider, ürettikleri BÜTÜN olaylar beklenir (gateway)
-  4. defter görünümü, pozisyonlar ve clientOrderId → orderId eşlemesi olaylardan güncellenir
+Each tick:
+  1. reference price step (random walk)
+  2. traders decide in a seeded shuffled order (all of them see the same pre-tick book)
+  3. commands go to the engine, and ALL the events they produce are awaited (gateway)
+  4. the book view, positions and the clientOrderId → orderId map are updated from the events
 
-Determinizm: kararlar yalnızca önceki tick'lerin olaylarına ve seed'li üreteçlere bağlıdır; motor deterministik.
-Ek güvence: motor her NewOrder'a sırayla orderId verir (reddedilene de), simülatör bunu önceden bilir ve
-her sonucu kontrol eder. Sembol daha önce kullanılmışsa (ilk orderId 1 değilse) gün hemen durur.
+Determinism: decisions depend only on the events of earlier ticks and on seeded generators; the engine is
+deterministic. Extra safeguard: the engine assigns orderIds to NewOrders in sequence (rejected ones included), the
+simulator knows them in advance and checks every result. If the symbol was used before (first orderId is not 1),
+the day stops immediately.
 """
 from __future__ import annotations
 
@@ -24,7 +25,7 @@ from .gateway import Gateway
 from .messages import BUY
 from .traders import KINDS
 
-MAX_COMMANDS_PER_TICK = 1000      # zaman damgası = tick × 1000 + sıra; sıra 1000'i geçemez
+MAX_COMMANDS_PER_TICK = 1000      # timestamp = tick × 1000 + index; the index cannot reach 1000
 
 
 class SymbolAlreadyUsed(RuntimeError):
@@ -44,7 +45,7 @@ class DayResult:
 
 
 class TickContext:
-    """Trader'ların piyasayı gördüğü ve komut verdiği tek arayüz."""
+    """The only interface through which traders see the market and send commands."""
 
     def __init__(self, sim: "DaySimulator"):
         self._sim = sim
@@ -54,14 +55,14 @@ class TickContext:
         self.ref = 0
         self._trader = None
 
-    # -- görme
+    # -- observing
     def position(self, account: int) -> int:
         return self._sim.positions.get(account, 0)
 
     def order_id(self, client_order_id: str) -> int | None:
         return self._sim.order_ids.get(client_order_id)
 
-    # -- komut
+    # -- commands
     def new_order(self, account: int, side: str, order_type: str, price: int, qty: int,
                   role: str = "normal", episode: str | None = None) -> str:
         return self._sim.add_new_order(self._trader, account, side, order_type, price, qty, role, episode)
@@ -69,7 +70,7 @@ class TickContext:
     def cancel(self, order_id: int, episode: str | None = None) -> None:
         self._sim.add_cancel(order_id, episode)
 
-    # -- etiketler
+    # -- labels
     def begin_episode(self, etype: str, accounts: list[int], variant: str, params: dict) -> str:
         return self._sim.begin_episode(etype, accounts, variant, params)
 
@@ -80,7 +81,7 @@ class TickContext:
 class DaySimulator:
     def __init__(self, cfg: dict, gateway: Gateway):
         if gateway.symbol != cfg["symbol"]:
-            raise ValueError(f"Gateway {gateway.symbol}, yapılandırma {cfg['symbol']}")
+            raise ValueError(f"Gateway {gateway.symbol}, configuration {cfg['symbol']}")
         self.cfg = cfg
         self.symbol = cfg["symbol"]
         self.gateway = gateway
@@ -105,11 +106,11 @@ class DaySimulator:
         self._cancelled_this_tick: set[int] = set()
         self.ctx = TickContext(self)
 
-    # ------------------------------------------------------------------ komut toplama
+    # ------------------------------------------------------------------ collecting commands
 
     def _ts(self) -> int:
         if len(self._batch) >= MAX_COMMANDS_PER_TICK:
-            raise RuntimeError(f"Tick {self.ctx.tick}: {MAX_COMMANDS_PER_TICK} komuttan fazla")
+            raise RuntimeError(f"Tick {self.ctx.tick}: more than {MAX_COMMANDS_PER_TICK} commands")
         return self.ctx.now_ms + len(self._batch)
 
     def _new_cid(self) -> str:
@@ -121,7 +122,7 @@ class DaySimulator:
 
     def add_new_order(self, trader, account, side, order_type, price, qty, role, episode) -> str:
         if account not in trader.accounts:
-            raise ValueError(f"{trader.kind} başka bir hesap adına emir veremez: {account}")
+            raise ValueError(f"{trader.kind} cannot place orders for another account: {account}")
         cid = self._new_cid()
         ts = self._ts()
         self._batch.append(messages.new_order(self.symbol, ts, int(account), cid, side, order_type,
@@ -144,7 +145,7 @@ class DaySimulator:
         if episode is not None:
             self._touch_episode(episode, ts)
 
-    # ------------------------------------------------------------------ episode'lar
+    # ------------------------------------------------------------------ episodes
 
     def begin_episode(self, etype, accounts, variant, params) -> str:
         eid = f"{self.symbol}-E{self._next_episode:04d}"
@@ -164,10 +165,10 @@ class DaySimulator:
 
     def end_episode(self, eid: str) -> None:
         ep = self._open_episodes.pop(eid)
-        if ep["start_ts"] is not None:       # hiç komut gönderilmemiş episode kaydedilmez
+        if ep["start_ts"] is not None:       # an episode that sent no commands is not recorded
             self.result.episodes.append(ep)
 
-    # ------------------------------------------------------------------ olaylar
+    # ------------------------------------------------------------------ events
 
     def _apply(self, events: list[dict]) -> None:
         for e in events:
@@ -176,9 +177,9 @@ class DaySimulator:
                 if e["orderId"] != self._next_order_id:
                     if self._next_order_id == 1:
                         raise SymbolAlreadyUsed(
-                            f"{self.symbol} motorda daha önce kullanılmış (ilk orderId {e['orderId']}). "
-                            "Kafka'yı sıfırlayın (docker compose down -v) ya da başka sembol kullanın.")
-                    raise RuntimeError(f"Beklenen orderId {self._next_order_id}, gelen {e['orderId']}")
+                            f"{self.symbol} was already used in the engine (first orderId {e['orderId']}). "
+                            "Reset Kafka (docker compose down -v) or use another symbol.")
+                    raise RuntimeError(f"Expected orderId {self._next_order_id}, got {e['orderId']}")
                 self._next_order_id += 1
                 if t == "OrderAccepted":
                     self.order_ids[e["clientOrderId"]] = e["orderId"]
@@ -189,7 +190,7 @@ class DaySimulator:
                 self.positions[e["makerAccountId"]] = self.positions.get(e["makerAccountId"], 0) - taker_sign * q
             self.book.apply(e)
 
-    # ------------------------------------------------------------------ ana döngü
+    # ------------------------------------------------------------------ main loop
 
     def run(self, progress=None) -> DayResult:
         cfg, ctx, res = self.cfg, self.ctx, self.result

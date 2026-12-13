@@ -19,8 +19,8 @@ import static com.exchange.engine.model.Side.SELL;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * MatchingEngine davranış testleri. Herhangi bir OrderBook ile çalışmalı.
- * Hesap id'leri: 1 = Ayşe, 2 = Burak, 3 = Can (okunurluk için).
+ * MatchingEngine behaviour tests. Must pass with any OrderBook.
+ * Account ids: 1 = Ayse, 2 = Burak, 3 = Can (for readability).
  */
 public abstract class MatchingEngineContractTest {
 
@@ -28,7 +28,7 @@ public abstract class MatchingEngineContractTest {
 
     static final long AYSE = 1, BURAK = 2, CAN = 3;
 
-    /** Testlerde sembol ve komut zamanı sabit; zamanın taşındığını ayrı testler kontrol eder. */
+    /** Symbol and command time are fixed in tests; separate tests check that the time is carried through. */
     static final String SYM = "BTC-TRY";
     static final long T = 1_700_000_000_000L;
 
@@ -44,8 +44,8 @@ public abstract class MatchingEngineContractTest {
     }
 
     /**
-     * Testlerde her emir otomatik bir clientOrderId alır: "c" + gönderim sırası. Motor da orderId'yi gönderim
-     * sırasıyla verdiği için (reddedilenler dahil) n. emrin clientOrderId'si cid(n) olur.
+     * In tests every order automatically gets a clientOrderId: "c" + submission number. Since the engine also assigns
+     * orderIds in submission order (rejected ones included), the n-th order's clientOrderId is cid(n).
      */
     long submissions;
 
@@ -57,7 +57,7 @@ public abstract class MatchingEngineContractTest {
         return "c" + orderId;
     }
 
-    /** clientOrderId'yi test kendisi verir (tekrar testleri için). Sayaç yine ilerler. */
+    /** The test supplies the clientOrderId itself (for duplicate tests). The counter still advances. */
     long limit(long acc, String clientOrderId, com.exchange.engine.model.Side side, long price, long qty) {
         submissions++;
         return engine.submit(NewOrderCommand.limit(T, acc, clientOrderId, side, price, qty));
@@ -82,11 +82,11 @@ public abstract class MatchingEngineContractTest {
 
     // ------------------------------------------------------------------
     @Nested
-    @DisplayName("Deftere yazma (eşleşme yok)")
+    @DisplayName("Resting (no match)")
     class Resting {
 
         @Test
-        @DisplayName("Boş deftere LIMIT alış: kabul edilir ve deftere yazılır")
+        @DisplayName("LIMIT buy into an empty book: accepted and rests")
         void limitOnEmptyBookRests() {
             long id = limit(AYSE, BUY, 100, 10);
 
@@ -99,7 +99,7 @@ public abstract class MatchingEngineContractTest {
         }
 
         @Test
-        @DisplayName("Alış fiyatı en ucuz satıştan düşükse eşleşme olmaz")
+        @DisplayName("No match if the bid is below the cheapest ask")
         void nonCrossingLimitDoesNotTrade() {
             limit(AYSE, SELL, 101, 10);
             limit(BURAK, BUY, 100, 10);
@@ -111,7 +111,7 @@ public abstract class MatchingEngineContractTest {
         }
 
         @Test
-        @DisplayName("Her emre artan orderId ve sequence verilir")
+        @DisplayName("Every order gets an increasing orderId and sequence")
         void idsAndSequencesIncrease() {
             long a = limit(AYSE, BUY, 100, 1);
             long b = limit(BURAK, BUY, 99, 1);
@@ -123,11 +123,11 @@ public abstract class MatchingEngineContractTest {
 
     // ------------------------------------------------------------------
     @Nested
-    @DisplayName("LIMIT eşleşme")
+    @DisplayName("LIMIT matching")
     class LimitMatching {
 
         @Test
-        @DisplayName("Tam eşleşme: iki taraf da tamamen dolar, defter boşalır")
+        @DisplayName("Full match: both sides fill completely, the book empties")
         void fullMatch() {
             long sell = limit(AYSE, SELL, 100, 10);
             events.clear();
@@ -143,27 +143,27 @@ public abstract class MatchingEngineContractTest {
         }
 
         @Test
-        @DisplayName("KRİTİK: İşlem fiyatı defterde bekleyen (maker) emrin fiyatıdır")
+        @DisplayName("CRITICAL: the trade price is the price of the resting (maker) order")
         void tradePriceIsMakerPrice() {
             limit(AYSE, SELL, 100, 10);
-            limit(BURAK, BUY, 105, 10);   // alıcı 105'e razı ama satıcı 100 istiyor
+            limit(BURAK, BUY, 105, 10);   // the buyer would pay 105 but the seller asks 100
 
             assertEquals(1, trades().size());
-            assertEquals(100, trades().get(0).price(), "İşlem 100'den olmalı, 105'ten değil");
+            assertEquals(100, trades().get(0).price(), "The trade must be at 100, not 105");
         }
 
         @Test
-        @DisplayName("KRİTİK: Satış tarafında da işlem fiyatı maker'ın fiyatıdır")
+        @DisplayName("CRITICAL: on the sell side too, the trade price is the maker's price")
         void tradePriceIsMakerPriceSellSide() {
             limit(AYSE, BUY, 105, 10);
-            limit(BURAK, SELL, 100, 10);  // satıcı 100'e razı ama alıcı 105 veriyor
+            limit(BURAK, SELL, 100, 10);  // the seller would take 100 but the buyer bids 105
 
             assertEquals(105, trades().get(0).price());
             assertEquals(SELL, trades().get(0).takerSide());
         }
 
         @Test
-        @DisplayName("Kısmi eşleşme: gelen emrin kalanı deftere yazılır")
+        @DisplayName("Partial match: the incoming order's remainder rests")
         void takerRemainderRests() {
             long sell = limit(AYSE, SELL, 100, 4);
             events.clear();
@@ -180,7 +180,7 @@ public abstract class MatchingEngineContractTest {
         }
 
         @Test
-        @DisplayName("Kısmi eşleşme: defterdeki emrin kalanı yerinde ve sırasında kalır")
+        @DisplayName("Partial match: the resting order's remainder keeps its place and priority")
         void makerRemainderStays() {
             long sell = limit(AYSE, SELL, 100, 10);
             limit(BURAK, BUY, 100, 3);
@@ -193,7 +193,7 @@ public abstract class MatchingEngineContractTest {
         }
 
         @Test
-        @DisplayName("Birden çok seviyeyi süpürme: en iyi fiyattan başlar, limitte durur")
+        @DisplayName("Sweeping several levels: starts at the best price, stops at the limit")
         void sweepsMultipleLevels() {
             long s100 = limit(AYSE, SELL, 100, 10);
             long s101 = limit(AYSE, SELL, 101, 10);
@@ -205,14 +205,14 @@ public abstract class MatchingEngineContractTest {
                     new TradeExecuted(SYM, T, 1, s100, buy, AYSE, BURAK, BUY, 100, 10),
                     new TradeExecuted(SYM, T, 2, s101, buy, AYSE, BURAK, BUY, 101, 10)
             ), trades());
-            assertEquals(101, book.bestPrice(BUY), "Kalan 5 adet 101'den deftere yazılmalı");
+            assertEquals(101, book.bestPrice(BUY), "The remaining 5 must rest at 101");
             assertEquals(5, book.quantityAt(BUY, 101));
             assertEquals(102, book.bestPrice(SELL));
             BookInvariants.check(book);
         }
 
         @Test
-        @DisplayName("Fiyat-zaman önceliği: aynı fiyatta önce gelen önce eşleşir (FIFO)")
+        @DisplayName("Price-time priority: at the same price, first in matches first (FIFO)")
         void fifoAtSamePrice() {
             long first = limit(AYSE, SELL, 100, 10);
             long second = limit(BURAK, SELL, 100, 10);
@@ -228,9 +228,9 @@ public abstract class MatchingEngineContractTest {
         }
 
         @Test
-        @DisplayName("Fiyat önceliği zamandan önce gelir: sonradan gelen ama daha ucuz satış önce eşleşir")
+        @DisplayName("Price beats time: a later but cheaper ask matches first")
         void priceBeatsTime() {
-            limit(AYSE, SELL, 101, 10);           // önce geldi ama pahalı
+            limit(AYSE, SELL, 101, 10);           // arrived first but more expensive
             long cheap = limit(BURAK, SELL, 100, 10);
             limit(CAN, BUY, 101, 10);
 
@@ -239,7 +239,7 @@ public abstract class MatchingEngineContractTest {
         }
 
         @Test
-        @DisplayName("Her işleme artan tradeId verilir")
+        @DisplayName("Every trade gets an increasing tradeId")
         void tradeIdsIncrease() {
             limit(AYSE, SELL, 100, 1);
             limit(AYSE, SELL, 100, 1);
@@ -250,11 +250,11 @@ public abstract class MatchingEngineContractTest {
 
     // ------------------------------------------------------------------
     @Nested
-    @DisplayName("MARKET emirler")
+    @DisplayName("MARKET orders")
     class Market {
 
         @Test
-        @DisplayName("Piyasa alışı en ucuz satışlardan başlayarak dolar")
+        @DisplayName("A market buy fills starting from the cheapest asks")
         void marketBuyTakesBestAsks() {
             long s100 = limit(AYSE, SELL, 100, 5);
             long s101 = limit(AYSE, SELL, 101, 5);
@@ -271,7 +271,7 @@ public abstract class MatchingEngineContractTest {
         }
 
         @Test
-        @DisplayName("Piyasa satışı en yüksek alışlardan başlayarak dolar")
+        @DisplayName("A market sell fills starting from the highest bids")
         void marketSellTakesBestBids() {
             limit(AYSE, BUY, 99, 5);
             long b100 = limit(AYSE, BUY, 100, 5);
@@ -283,7 +283,7 @@ public abstract class MatchingEngineContractTest {
         }
 
         @Test
-        @DisplayName("Karşılık yetmezse kalan kısım İPTAL edilir, asla deftere yazılmaz")
+        @DisplayName("If liquidity runs out the remainder is CANCELLED and never rests")
         void marketRemainderIsCancelled() {
             limit(AYSE, SELL, 100, 3);
             events.clear();
@@ -293,13 +293,13 @@ public abstract class MatchingEngineContractTest {
             assertEquals(List.of(new OrderCancelled(SYM, T, buy, 7, CancelReason.NO_LIQUIDITY)),
                     events.ofType(OrderCancelled.class));
             assertTrue(events.ofType(OrderRested.class).isEmpty());
-            assertTrue(book.isEmpty(BUY), "MARKET emir deftere yazılmamalı");
+            assertTrue(book.isEmpty(BUY), "A MARKET order must not rest");
             assertNull(book.get(buy));
             BookInvariants.check(book);
         }
 
         @Test
-        @DisplayName("Boş deftere piyasa emri: tamamı iptal edilir")
+        @DisplayName("Market order into an empty book: fully cancelled")
         void marketOnEmptyBook() {
             long buy = market(BURAK, BUY, 10);
 
@@ -313,11 +313,11 @@ public abstract class MatchingEngineContractTest {
 
     // ------------------------------------------------------------------
     @Nested
-    @DisplayName("İptal")
+    @DisplayName("Cancel")
     class Cancel {
 
         @Test
-        @DisplayName("Bekleyen emir iptal edilir ve defterden çıkar")
+        @DisplayName("A resting order is cancelled and leaves the book")
         void cancelResting() {
             long id = limit(AYSE, BUY, 100, 10);
             events.clear();
@@ -329,7 +329,7 @@ public abstract class MatchingEngineContractTest {
         }
 
         @Test
-        @DisplayName("İptal edilen emirle artık eşleşme olmaz")
+        @DisplayName("A cancelled order no longer matches")
         void cancelledOrderDoesNotTrade() {
             long sell = limit(AYSE, SELL, 100, 10);
             engine.cancel(new CancelCommand(T, sell));
@@ -340,7 +340,7 @@ public abstract class MatchingEngineContractTest {
         }
 
         @Test
-        @DisplayName("Kısmen dolmuş emir iptal edilince sadece KALAN miktar iptal edilir")
+        @DisplayName("Cancelling a partially filled order cancels only the REMAINING quantity")
         void cancelPartiallyFilled() {
             long sell = limit(AYSE, SELL, 100, 10);
             limit(BURAK, BUY, 100, 4);
@@ -351,7 +351,7 @@ public abstract class MatchingEngineContractTest {
         }
 
         @Test
-        @DisplayName("Olmayan emri iptal: CancelRejected, defter değişmez")
+        @DisplayName("Cancelling a non-existent order: CancelRejected, book unchanged")
         void cancelUnknown() {
             limit(AYSE, BUY, 100, 10);
             events.clear();
@@ -362,7 +362,7 @@ public abstract class MatchingEngineContractTest {
         }
 
         @Test
-        @DisplayName("Tamamen dolmuş emri iptal: CancelRejected")
+        @DisplayName("Cancelling a fully filled order: CancelRejected")
         void cancelFilled() {
             long sell = limit(AYSE, SELL, 100, 10);
             limit(BURAK, BUY, 100, 10);
@@ -373,7 +373,7 @@ public abstract class MatchingEngineContractTest {
         }
 
         @Test
-        @DisplayName("Aynı emri iki kez iptal: ikincisi reddedilir")
+        @DisplayName("Cancelling the same order twice: the second is rejected")
         void doubleCancel() {
             long id = limit(AYSE, BUY, 100, 10);
             engine.cancel(new CancelCommand(T, id));
@@ -386,11 +386,11 @@ public abstract class MatchingEngineContractTest {
 
     // ------------------------------------------------------------------
     @Nested
-    @DisplayName("Self-trade önleme")
+    @DisplayName("Self-trade prevention")
     class SelfTrade {
 
         @Test
-        @DisplayName("Gelen emir aynı hesabın bekleyen emrine denk gelirse işlem olmaz, kalanı iptal edilir")
+        @DisplayName("If the incoming order meets a resting order of the same account, no trade happens and the remainder is cancelled")
         void selfTradeOnFirstContact() {
             long sell = limit(AYSE, SELL, 100, 10);
             events.clear();
@@ -400,17 +400,17 @@ public abstract class MatchingEngineContractTest {
                     new OrderAccepted(SYM, T, buy, AYSE, cid(buy), BUY, OrderType.LIMIT, 100, 5, 2),
                     new OrderCancelled(SYM, T, buy, 5, CancelReason.SELF_TRADE_PREVENTION)
             ), events.all());
-            assertTrue(book.isEmpty(BUY), "Self-trade'e takılan LIMIT emrin kalanı deftere yazılmamalı");
-            assertEquals(10, book.quantityAt(SELL, 100), "Bekleyen emre dokunulmamalı");
+            assertTrue(book.isEmpty(BUY), "The remainder of a LIMIT order stopped by self-trade must not rest");
+            assertEquals(10, book.quantityAt(SELL, 100), "The resting order must be left untouched");
             assertEquals(sell, book.peekBest(SELL).orderId());
             BookInvariants.check(book);
         }
 
         @Test
-        @DisplayName("Süpürürken kendi emrine gelince durur: önceki işlemler geçerli, sadece kalan iptal")
+        @DisplayName("While sweeping it stops at its own order: earlier trades stand, only the remainder is cancelled")
         void selfTradeMidSweepKeepsEarlierTrades() {
             long other = limit(BURAK, SELL, 100, 4);
-            long own = limit(AYSE, SELL, 100, 10);   // aynı seviyede, BURAK'ın arkasında
+            long own = limit(AYSE, SELL, 100, 10);   // same level, behind BURAK
             long cheap = limit(CAN, SELL, 99, 3);
             events.clear();
             long buy = limit(AYSE, BUY, 101, 20);
@@ -428,7 +428,7 @@ public abstract class MatchingEngineContractTest {
         }
 
         @Test
-        @DisplayName("MARKET emirde de geçerli; iptal sebebi NO_LIQUIDITY değil SELF_TRADE_PREVENTION")
+        @DisplayName("Applies to MARKET orders too; the cancel reason is SELF_TRADE_PREVENTION, not NO_LIQUIDITY")
         void selfTradeMarketOrder() {
             limit(AYSE, BUY, 100, 5);
             events.clear();
@@ -444,11 +444,11 @@ public abstract class MatchingEngineContractTest {
 
     // ------------------------------------------------------------------
     @Nested
-    @DisplayName("Zaman ve sembol")
+    @DisplayName("Time and symbol")
     class TimeAndSymbol {
 
         @Test
-        @DisplayName("Her olay, onu doğuran komutun zamanını ve motorun sembolünü taşır")
+        @DisplayName("Every event carries the time of the command that caused it and the engine's symbol")
         void eventsCarryCommandTimestamp() {
             long sell = engine.submit(NewOrderCommand.limit(1_000, AYSE, nextCid(), SELL, 100, 10));
             long buy = engine.submit(NewOrderCommand.limit(2_000, BURAK, nextCid(), BUY, 100, 4));
@@ -464,10 +464,10 @@ public abstract class MatchingEngineContractTest {
         }
 
         @Test
-        @DisplayName("Öncelik timestamp'e değil sequence'e göre: geç damgalı ama önce gelen emir önce eşleşir")
+        @DisplayName("Priority follows sequence, not timestamp: an order with a later stamp that arrived first matches first")
         void priorityIgnoresTimestamp() {
             long first = engine.submit(NewOrderCommand.limit(5_000, AYSE, nextCid(), SELL, 100, 10));
-            engine.submit(NewOrderCommand.limit(1_000, BURAK, nextCid(), SELL, 100, 10));   // daha erken damga, ama sonra geldi
+            engine.submit(NewOrderCommand.limit(1_000, BURAK, nextCid(), SELL, 100, 10));   // earlier stamp, but arrived later
             limit(CAN, BUY, 100, 10);
 
             assertEquals(first, trades().get(0).makerOrderId());
@@ -476,11 +476,11 @@ public abstract class MatchingEngineContractTest {
 
     // ------------------------------------------------------------------
     @Nested
-    @DisplayName("clientOrderId tekrar kontrolü (Karar 13)")
+    @DisplayName("clientOrderId duplicate check (decision 13)")
     class ClientOrderIds {
 
         @Test
-        @DisplayName("Aynı hesap + aynı clientOrderId: ikincisi DUPLICATE ile reddedilir, deftere ve sıraya dokunmaz")
+        @DisplayName("Same account + same clientOrderId: the second is rejected as DUPLICATE and touches neither book nor sequence")
         void duplicateSameAccountRejected() {
             long first = limit(AYSE, "x-1", BUY, 100, 10);
             events.clear();
@@ -493,11 +493,11 @@ public abstract class MatchingEngineContractTest {
 
             limit(BURAK, BUY, 99, 1);
             assertEquals(2, events.ofType(OrderAccepted.class).get(0).sequence(),
-                    "Reddedilen kopya sequence tüketmemeli");
+                    "A rejected duplicate must not use a sequence number");
         }
 
         @Test
-        @DisplayName("Farklı hesaplar aynı clientOrderId'yi kullanabilir")
+        @DisplayName("Different accounts may use the same clientOrderId")
         void differentAccountsMayShareId() {
             limit(AYSE, "x-1", BUY, 100, 10);
             limit(BURAK, "x-1", BUY, 100, 10);
@@ -507,24 +507,24 @@ public abstract class MatchingEngineContractTest {
         }
 
         @Test
-        @DisplayName("KRİTİK: ilk emir tamamen dolup defterden çıktıktan SONRA gelen kopya da reddedilir")
+        @DisplayName("CRITICAL: a duplicate arriving AFTER the first order filled and left the book is still rejected")
         void duplicateAfterFullyFilledRejected() {
             limit(AYSE, "x-1", SELL, 100, 10);
-            limit(BURAK, BUY, 100, 10);   // AYSE'nin emri tamamen dolar, defter boşalır
+            limit(BURAK, BUY, 100, 10);   // AYSE's order fills completely, the book empties
             assertEquals(0, book.orderCount());
             events.clear();
 
-            long copy = limit(AYSE, "x-1", SELL, 100, 10);   // yeniden gönderilen kopya
+            long copy = limit(AYSE, "x-1", SELL, 100, 10);   // the resent duplicate
 
             assertEquals(List.of(new OrderRejected(SYM, T, copy, AYSE, "x-1", RejectReason.DUPLICATE_CLIENT_ORDER_ID)),
                     events.all());
-            assertEquals(0, book.orderCount(), "Kopya deftere yazılmamalı");
+            assertEquals(0, book.orderCount(), "The duplicate must not rest");
         }
 
         @Test
-        @DisplayName("Kabul edilip hemen iptal edilen emir de id'sini harcar (MARKET, likidite yok)")
+        @DisplayName("An order accepted and immediately cancelled still uses up its id (MARKET, no liquidity)")
         void acceptedThenCancelledStillConsumesId() {
-            market(AYSE, "m-1", BUY, 5);   // boş defter: kabul + NO_LIQUIDITY iptali
+            market(AYSE, "m-1", BUY, 5);   // empty book: accepted + NO_LIQUIDITY cancel
             events.clear();
 
             long copy = market(AYSE, "m-1", BUY, 5);
@@ -534,11 +534,11 @@ public abstract class MatchingEngineContractTest {
         }
 
         @Test
-        @DisplayName("Reddedilen (geçersiz) emir id'yi HARCAMAZ: düzeltilmiş emir aynı id ile kabul edilir, sonraki kopya reddedilir")
+        @DisplayName("A rejected (invalid) order does NOT use up the id: the corrected order is accepted with the same id, a later duplicate is rejected")
         void rejectedOrderDoesNotConsumeId() {
-            long invalid = limit(AYSE, "x-1", BUY, 100, 0);    // miktar 0
-            long fixed = limit(AYSE, "x-1", BUY, 100, 10);     // düzeltilmiş emir, aynı id
-            long copy = limit(AYSE, "x-1", BUY, 100, 10);      // düzeltilmiş emrin kopyası
+            long invalid = limit(AYSE, "x-1", BUY, 100, 0);    // quantity 0
+            long fixed = limit(AYSE, "x-1", BUY, 100, 10);     // corrected order, same id
+            long copy = limit(AYSE, "x-1", BUY, 100, 10);      // duplicate of the corrected order
 
             assertEquals(List.of(
                     new OrderRejected(SYM, T, invalid, AYSE, "x-1", RejectReason.INVALID_QUANTITY),
@@ -549,7 +549,7 @@ public abstract class MatchingEngineContractTest {
         }
 
         @Test
-        @DisplayName("Hem geçersiz hem kopya olan emir: önce geçerlilik kontrol edilir (INVALID_QUANTITY)")
+        @DisplayName("An order that is both invalid and a duplicate: validity is checked first (INVALID_QUANTITY)")
         void validationBeforeDuplicateCheck() {
             limit(AYSE, "x-1", BUY, 100, 10);
             events.clear();
@@ -562,11 +562,11 @@ public abstract class MatchingEngineContractTest {
 
     // ------------------------------------------------------------------
     @Nested
-    @DisplayName("Doğrulama")
+    @DisplayName("Validation")
     class Validation {
 
         @Test
-        @DisplayName("Miktar 0 ya da negatifse reddedilir")
+        @DisplayName("Rejected if the quantity is 0 or negative")
         void invalidQuantity() {
             long a = limit(AYSE, BUY, 100, 0);
             long b = market(AYSE, SELL, -5);
@@ -579,7 +579,7 @@ public abstract class MatchingEngineContractTest {
         }
 
         @Test
-        @DisplayName("LIMIT emirde fiyat 0 ya da negatifse reddedilir")
+        @DisplayName("A LIMIT order is rejected if the price is 0 or negative")
         void invalidPrice() {
             long a = limit(AYSE, BUY, 0, 10);
             long b = limit(AYSE, SELL, -1, 10);
@@ -591,7 +591,7 @@ public abstract class MatchingEngineContractTest {
         }
 
         @Test
-        @DisplayName("Reddedilen emir eşleşmez ve defteri değiştirmez")
+        @DisplayName("A rejected order does not match and does not change the book")
         void rejectedOrderDoesNotTouchBook() {
             limit(AYSE, SELL, 100, 10);
             limit(BURAK, BUY, 100, 0);

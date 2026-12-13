@@ -55,8 +55,9 @@ src/main/java/com/exchange/engine/
 ├── event/                       OrderAccepted, TradeExecuted, ... (sealed EngineEvent)
 └── kafka/                       JsonCodec, KafkaCommandConsumer, KafkaEventPublisher, EngineApp
 docs/
-├── PLAN.md                      full plan and decision log (Turkish)
-└── B1-MANIPULASYON.md           manipulation types and their traces in our data (Turkish)
+├── PLAN.md                      full plan and decision log (Turkish, personal planning doc)
+├── B1-MANIPULATION.md           manipulation types and their traces in our data
+└── SIMULATION.md                design of the labelled market simulation (B2)
 docker-compose.yml               local Kafka (KRaft) + topics + Kafka UI
 ```
 
@@ -92,7 +93,7 @@ The resulting events show up in the `engine-events` topic in Kafka UI.
 
 ### Market simulator (B2)
 
-A Python simulator in [`sim/`](sim/) drives the Java engine through Kafka in lockstep and writes labels (which accounts and orders are manipulative) to Parquet. The labels never go to Kafka. Requires [uv](https://docs.astral.sh/uv/) and Python 3.12. Design: [`docs/SIMULATION.md`](docs/SIMULATION.md) (Turkish).
+A Python simulator in [`sim/`](sim/) drives the Java engine through Kafka in lockstep and writes labels (which accounts and orders are manipulative) to Parquet. The labels never go to Kafka. Requires [uv](https://docs.astral.sh/uv/) and Python 3.12. Design: [`docs/SIMULATION.md`](docs/SIMULATION.md).
 
 ```bash
 cd sim && uv sync
@@ -130,7 +131,7 @@ The first full 30-day run (on Kafka 4.0.0) stopped during day 13. The broker's g
 
 ## Design decisions
 
-The full decision log, with the discussion behind each decision, is in [`docs/PLAN.md`](docs/PLAN.md). The most important ones:
+The full decision log, with the discussion behind each decision, is in [`docs/PLAN.md`](docs/PLAN.md) (in Turkish). The most important ones:
 
 ### Matching engine (part A)
 
@@ -185,4 +186,4 @@ The full decision log, with the discussion behind each decision, is in [`docs/PL
 | **B**: market surveillance | **B1** manipulation types and their data traces ✅ · **B2** labelled market simulator ✅ · **B3** feature engineering and EDA · **B4** LightGBM vs. Isolation Forest, graph features, error analysis on market makers · **B5** real-time scoring, SHAP explanations, Streamlit dashboard | in progress |
 | **D**: performance (optional) | Array-based order book behind the same contract tests, JMH benchmarks, snapshots | later |
 
-For part B in detail, see the "Bölüm B" section of [`docs/PLAN.md`](docs/PLAN.md) and the domain notes in [`docs/B1-MANIPULASYON.md`](docs/B1-MANIPULASYON.md). Both are in Turkish.
+For part B in detail, see the domain notes in [`docs/B1-MANIPULATION.md`](docs/B1-MANIPULATION.md) and the simulation design in [`docs/SIMULATION.md`](docs/SIMULATION.md). The planning doc [`docs/PLAN.md`](docs/PLAN.md) (part B section) is in Turkish.

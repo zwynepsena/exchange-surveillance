@@ -1,9 +1,9 @@
 """
-Gün yapılandırması (SIMULATION.md §2-4). Tek kaynak config.yaml'dır: simülasyon yalnızca ondan çalışır.
+Day configuration (SIMULATION.md §2-4). config.yaml is the single source of truth: the simulation runs from it alone.
 
-Seed'ler: Python'un hash()'i süreçten sürece değişir; bunun yerine numpy SeedSequence([ana_seed, gün, akış])
-kullanılır. Akış 0 = yapılandırma örneklemesi, akış 1 = simülasyonun kendisi. Böylece aynı (ana_seed, gün)
-her makinede, her çalıştırmada aynı yapılandırmayı ve aynı veriyi verir.
+Seeds: Python's hash() changes from process to process, so numpy SeedSequence([master_seed, day, stream]) is used
+instead. Stream 0 = config sampling, stream 1 = the simulation itself. So the same (master_seed, day) gives the same
+configuration and the same data on every machine and every run.
 """
 from __future__ import annotations
 
@@ -18,8 +18,8 @@ VAL_DAYS = range(21, 26)
 TEST_DAYS = range(26, 31)
 
 DEFAULT_TICKS = 6500
-START_PRICE = 10_000                     # 1 tick = 0,01 TL → 100,00 TL
-DAY0_START_MS = 1_767_596_400_000        # 2026-01-05 07:00 UTC (10:00 İstanbul)
+START_PRICE = 10_000                     # 1 tick = 0.01 TRY → 100.00 TRY
+DAY0_START_MS = 1_767_596_400_000        # 2026-01-05 07:00 UTC (10:00 Istanbul)
 DAY_MS = 86_400_000
 
 MANIPULATOR_RATIO = (0.05, 0.10)
@@ -41,15 +41,15 @@ def split_of(day: int) -> str:
         return "val"
     if day in TEST_DAYS:
         return "test"
-    raise ValueError(f"Gün 1-{DAYS} arasında olmalı: {day}")
+    raise ValueError(f"Day must be between 1 and {DAYS}: {day}")
 
 
 def rng_for(seed: int, day: int, stream: int) -> np.random.Generator:
     return np.random.default_rng(np.random.SeedSequence([seed, day, stream]))
 
 
-# ---------------------------------------------------------------------- örnekleme yardımcıları
-# Hepsi Python float/int döndürür: YAML'a numpy tipi yazılmasın.
+# ---------------------------------------------------------------------- sampling helpers
+# All return Python float/int, so no numpy types end up in the YAML.
 
 def _u(rng, a, b) -> float:
     return round(float(rng.uniform(a, b)), 4)
@@ -68,9 +68,9 @@ def _clip(x, lo, hi) -> float:
 
 
 def noise_params(rng, rate_scale: float = 1.0) -> dict:
-    """Gürültü trader'ı. Hesaplar arasında geniş çeşitlilik: hiçbir tekil özellik bir türü tek başına ele vermesin."""
-    big = bool(rng.random() < 0.15)        # "büyük" bireysel yatırımcılar: emir büyüklüğü dağılımının kuyruğu
-    fast = bool(rng.random() < 0.25)       # hızlı iptal edenler (algoritmik bireysel): emirleri 1-3 sn yaşar
+    """Noise trader. Wide variety across accounts, so that no single feature gives a trader type away on its own."""
+    big = bool(rng.random() < 0.15)        # "big" retail investors: the tail of the order-size distribution
+    fast = bool(rng.random() < 0.25)       # fast cancellers (algorithmic retail): their orders live 1-3 s
     return {
         "rate": round(_clip(_logn(rng, 0.02, 0.8) * rate_scale, 0.002, 0.25), 5),
         "size_median": _logn(rng, 60, 0.5) if big else _logn(rng, 8, 0.6),
@@ -79,7 +79,7 @@ def noise_params(rng, rate_scale: float = 1.0) -> dict:
         "aggressive_prob": _u(rng, 0.02, 0.15),
         "cancel_prob": _u(rng, 0.03, 0.6),
         "max_offset": _i(rng, 1, 8),
-        # diğerleri log-uniform 1-900 tick: geniş bir yelpaze
+        # the rest log-uniform over 1-900 ticks: a wide range
         "patience": _i(rng, 1, 3) if fast else max(1, int(round(float(np.exp(rng.uniform(0.0, np.log(900))))))),
         "imbalance_sensitivity": _u(rng, 0.0, 0.4),
     }
@@ -128,7 +128,7 @@ def wash_params(rng, split: str, n_accounts: int, unseen: str | None) -> dict:
         "session_gap": _i(rng, 300, 900),
         "trades_per_session": _i(rng, 3, 10),
         "trade_interval": _i(rng, 2, 10),
-        "leg_delay_weights": [0.15, 0.45, 0.4],  # 2. bacak 0/1/2 tick sonra
+        "leg_delay_weights": [0.15, 0.45, 0.4],  # second leg 0/1/2 ticks later
         "size_median": _logn(rng, 10, 0.5),
         "size_sigma": _u(rng, 0.2, 0.6),
         "background": noise_params(rng, rate_scale=1.0),
@@ -166,12 +166,12 @@ def spoofer_params(rng, unseen: str | None) -> dict:
     return p
 
 
-# ---------------------------------------------------------------------- gün
+# ---------------------------------------------------------------------- day
 
 def _sample_counts(rng, split: str) -> dict:
     rings = _i(rng, 2, 4)
     if split == "test":
-        # Görülmemiş varyant: 4 hesaplı halka (eğitimde en çok 3)
+        # Unseen variant: a 4-account ring (at most 3 in training)
         ring_sizes = [4 if rng.random() < 0.5 else _i(rng, 2, 3) for _ in range(rings)]
     else:
         ring_sizes = [_i(rng, 2, 3) for _ in range(rings)]
@@ -195,16 +195,16 @@ def sample_day_config(seed: int, day: int, ticks: int = DEFAULT_TICKS) -> dict:
     split = split_of(day)
     rng = rng_for(seed, day, STREAM_CONFIG)
 
-    # Manipülatör hesap oranı %5-10 dışındaysa AYNI üreteçten yeniden örnekle: deterministik
+    # If the manipulator account ratio is outside 5-10%, resample from the SAME generator: deterministic
     for attempt in range(1, MAX_ATTEMPTS + 1):
         counts = _sample_counts(rng, split)
         manip, total = _ratio(counts)
         if MANIPULATOR_RATIO[0] <= manip / total <= MANIPULATOR_RATIO[1]:
             break
     else:
-        raise RuntimeError(f"Gün {day}: {MAX_ATTEMPTS} denemede uygun oran bulunamadı")
+        raise RuntimeError(f"Day {day}: no valid ratio found in {MAX_ATTEMPTS} attempts")
 
-    # Hesap id'leri: rastgele ve karışık; türle hiçbir ilişkisi yok
+    # Account ids: random and shuffled; no relation to trader type
     account_ids = [int(a) for a in rng.choice(np.arange(10_000, 100_000), size=total, replace=False)]
     take = iter(account_ids)
 

@@ -1,6 +1,6 @@
 package com.exchange.engine.kafka;
 
-/** "orders" mesajı JSON formatına (PLAN, Karar 10) uymuyor. */
+/** An "orders" message does not follow the JSON format (PLAN.md, decision 10). */
 public final class CommandFormatException extends RuntimeException {
 
     public CommandFormatException(String message) {

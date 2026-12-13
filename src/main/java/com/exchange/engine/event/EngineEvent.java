@@ -1,15 +1,16 @@
 package com.exchange.engine.event;
 
 /**
- * Motorun dış dünyaya bildirdiği her şey bir olaydır.
- * İleride fraud/gözetim modülü (Bölüm B) tam olarak bu akışı dinleyecek.
+ * Everything the engine reports to the outside world is an event.
+ * The surveillance module (part B) consumes exactly this stream.
  *
- * "sealed" sayesinde olay türleri bu listeyle sınırlı; switch ile hepsini ele aldığını derleyici kontrol eder.
+ * Because the interface is sealed, event types are limited to this list and the compiler checks that a switch
+ * handles all of them.
  *
- * Her olayın ortak alanları (A2):
- *   symbol    : olayı üreten motorun sembolü (her sembol için ayrı motor var). Kafka'da partition key olacak.
- *   timestamp : olayı DOĞURAN KOMUTUN zamanı (epoch milisaniye). Motor saati kendisi OKUMAZ;
- *               aynı komut dizisi replay edilince aynı olaylar, aynı zamanlarla üretilir (determinizm).
+ * Fields common to every event (A2):
+ *   symbol    : the symbol of the engine that produced the event (each symbol has its own engine). Used as the Kafka key.
+ *   timestamp : the time of the COMMAND THAT CAUSED the event (epoch milliseconds). The engine never READS a clock;
+ *               replaying the same command sequence produces the same events with the same times (determinism).
  */
 public sealed interface EngineEvent
         permits OrderAccepted, OrderRejected, TradeExecuted, OrderRested, OrderCancelled, CancelRejected {

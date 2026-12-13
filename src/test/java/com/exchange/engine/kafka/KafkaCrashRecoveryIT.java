@@ -32,22 +32,22 @@ import java.util.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * K3 çökme testi (PLAN): motoru rastgele bir anda öldür, yeniden başlat, defterin ve olay akışının
- * hiç çökmemiş bir motorla AYNI olduğunu doğrula. Gerçek Kafka (Docker) ile:  mvn verify
+ * K3 crash test (PLAN): kill the engine at a random moment, restart it, and verify that the book and the event
+ * stream are THE SAME as those of an engine that never crashed. With real Kafka (Docker):  mvn verify
  *
- * İki çökme türü:
- *   AFTER_COMMIT  : bir tur tamamlanıp offset commit edildikten sonra. Olaylar birebir aynı olmalı, hiç tekrar yok.
- *   BEFORE_COMMIT : olaylar flush edildi ama offset commit EDİLEMEDİ. O turun olayları ikinci kez yazılır
- *                   (at-least-once). Tekrarlar birebir aynı olmalı; ayıklanınca akış referansla aynı.
+ * Two kinds of crash:
+ *   AFTER_COMMIT  : after a round completed and its offset was committed. Events must be identical, no repeats.
+ *   BEFORE_COMMIT : events were flushed but the offset could NOT be committed. That round's events are written
+ *                   twice (at-least-once). The repeats must be identical; de-duplicated, the stream equals the reference.
  *
- * Testler aynı Kafka'yı paylaşır; her test kendi sembolünü kullanır. Böylece "orders"da başka sembollerin
- * komutları da bulunur ve motorun onları (replay dahil) atladığı da sınanmış olur.
+ * Tests share one Kafka; each uses its own symbol. So "orders" also holds other symbols' commands, which also
+ * tests that the engine skips them (including during replay).
  */
 @Testcontainers(disabledWithoutDocker = true)
 class KafkaCrashRecoveryIT {
 
     static final int COMMANDS = 600;
-    static final int BATCH = 25;   // max.poll.records: çökme noktası tur sınırına denk gelsin diye küçük
+    static final int BATCH = 25;   // max.poll.records: small, so the crash point falls on a round boundary
 
     @Container
     static final KafkaContainer KAFKA = new KafkaContainer("apache/kafka:4.0.2");
@@ -58,14 +58,14 @@ class KafkaCrashRecoveryIT {
     enum Crash { AFTER_COMMIT, BEFORE_COMMIT }
 
     /**
-     * Çökme simülasyonu: commit edilecek offset crashOffset'e ilk kez ulaştığında "süreç ölür".
-     *   BEFORE_COMMIT: commit'ten ÖNCE ölür (olaylar flush edilmişti, offset yazılmadı)
-     *   AFTER_COMMIT : commit'ten SONRA ölür
+     * Crash simulation: the first time the offset to commit reaches crashOffset, "the process dies".
+     *   BEFORE_COMMIT: dies BEFORE the commit (events were flushed, the offset was not written)
+     *   AFTER_COMMIT : dies AFTER the commit
      */
     static final class CrashingConsumer extends KafkaConsumer<String, String> {
         private final long crashOffset;
         private final Crash crash;
-        /** Ölürken commit edilmek istenen offset (BEFORE_COMMIT'te Kafka'ya yazılamayan). */
+        /** The offset it tried to commit when it died (never written to Kafka with BEFORE_COMMIT). */
         long attemptedOffset = -1;
 
         CrashingConsumer(Properties props, long crashOffset, Crash crash) {
@@ -103,15 +103,15 @@ class KafkaCrashRecoveryIT {
         }
     }
 
-    @ParameterizedTest(name = "seed={0}, çökme={1}")
+    @ParameterizedTest(name = "seed={0}, crash={1}")
     @CsvSource({"1, AFTER_COMMIT", "2, AFTER_COMMIT", "3, BEFORE_COMMIT", "4, BEFORE_COMMIT"})
-    @DisplayName("KRİTİK: çöküp yeniden başlayan motor, hiç çökmemiş motorla aynı defteri ve olayları üretir")
+    @DisplayName("CRITICAL: an engine that crashes and restarts produces the same book and events as one that never crashed")
     void crashAndRecover(long seed, Crash crash) throws Exception {
         String symbol = "SYM-" + seed;
         String bootstrap = KAFKA.getBootstrapServers();
         List<EngineCommand> commands = randomCommands(seed);
 
-        // Referans: aynı komutlar, hiç çökmeyen bellek içi motor. Her komutun kaç olay ürettiği de tutulur.
+        // Reference: the same commands through an in-memory engine that never crashes. Events per command are recorded too.
         List<String> expectedEvents = new ArrayList<>();
         List<Integer> eventsPerCommand = new ArrayList<>();
         MatchingEngine reference = new MatchingEngine(symbol, new TreeMapOrderBook(),
@@ -125,13 +125,13 @@ class KafkaCrashRecoveryIT {
             eventsPerCommand.add(expectedEvents.size() - before);
         }
         assertTrue(expectedEvents.stream().anyMatch(e -> e.contains("DUPLICATE_CLIENT_ORDER_ID")),
-                "Senaryo tekrar gönderim içermeli (görülmüş id kümesinin replay ile kurulduğunu sınamak için)");
+                "The scenario must contain resends (to test that the seen-id set is rebuilt by replay)");
 
-        // Komutları Kafka'ya yaz (ileride Python simülasyonu bunu yapacak)
+        // Write the commands to Kafka (the Python simulator does this in practice)
         long startOffset;
         long endOffset;
         try (var probe = new KafkaConsumer<String, String>(consumerProps(bootstrap, symbol))) {
-            startOffset = probe.endOffsets(List.of(ORDERS_0)).get(ORDERS_0);   // önceki testlerin komutları bundan önce
+            startOffset = probe.endOffsets(List.of(ORDERS_0)).get(ORDERS_0);   // earlier tests' commands come before this
         }
         try (var p = new KafkaProducer<String, String>(EngineApp.producerProps(bootstrap))) {
             for (EngineCommand c : commands) {
@@ -143,7 +143,7 @@ class KafkaCrashRecoveryIT {
             endOffset = probe.endOffsets(List.of(ORDERS_0)).get(ORDERS_0);
         }
 
-        // 1. çalışma: bu sembolün komutlarının ortasında rastgele bir yerde öl
+        // Run 1: die at a random point in the middle of this symbol's commands
         long crashOffset = startOffset + BATCH + new Random(seed).nextInt(COMMANDS - 3 * BATCH);
         boolean crashed = false;
         CrashingConsumer crashing = new CrashingConsumer(consumerProps(bootstrap, symbol), crashOffset, crash);
@@ -157,20 +157,20 @@ class KafkaCrashRecoveryIT {
             }
         } catch (SimulatedCrash expected) {
             crashed = true;
-        }   // süreç "öldü": bellek içi defter kayboldu
-        assertTrue(crashed, "Çökme noktasına ulaşılamadı");
+        }   // the process "died": the in-memory book is gone
+        assertTrue(crashed, "The crash point was never reached");
         long committedAtCrash;
         try (var probe = new KafkaConsumer<String, String>(consumerProps(bootstrap, symbol))) {
             committedAtCrash = probe.committed(Set.of(ORDERS_0)).get(ORDERS_0).offset();
         }
 
-        // 2. çalışma: boş defterle aç, replay et, sona kadar işle
+        // Run 2: start with an empty book, replay, process to the end
         OrderBook recoveredBook;
         try (var producer = new KafkaProducer<String, String>(EngineApp.producerProps(bootstrap));
              var consumer = new KafkaConsumer<String, String>(consumerProps(bootstrap, symbol))) {
             KafkaEventPublisher publisher = new KafkaEventPublisher(producer, CODEC, Topics.ENGINE_EVENTS);
             KafkaCommandConsumer loop = new KafkaCommandConsumer(consumer, publisher, CODEC, symbol::equals);
-            assertTrue(loop.prepare() > 0, "Yeniden başlayınca replay olmalı");
+            assertTrue(loop.prepare() > 0, "A restart must replay");
 
             long deadline = System.currentTimeMillis() + 60_000;
             while (consumer.position(ORDERS_0) < endOffset && System.currentTimeMillis() < deadline) {
@@ -181,29 +181,29 @@ class KafkaCrashRecoveryIT {
             recoveredBook = loop.engine(symbol).book();
         }
 
-        // Defter: birebir aynı
-        assertEquals(snapshot(reference.book()), snapshot(recoveredBook), "Kurtarılan defter referanstan farklı");
+        // Book: identical
+        assertEquals(snapshot(reference.book()), snapshot(recoveredBook), "The recovered book differs from the reference");
 
-        // Olaylar
+        // Events
         List<String> actual = readEvents(bootstrap, symbol);
         List<String> deduplicated = new ArrayList<>(new LinkedHashSet<>(actual));
-        assertEquals(expectedEvents, deduplicated, "Tekrarlar ayıklanınca olay akışı referansla aynı olmalı");
+        assertEquals(expectedEvents, deduplicated, "After de-duplication the event stream must equal the reference");
         if (crash == Crash.AFTER_COMMIT) {
-            assertEquals(expectedEvents, actual, "Commit'ten sonra çökmede hiç tekrar olmamalı");
+            assertEquals(expectedEvents, actual, "A crash after the commit must cause no repeats");
         } else {
-            // Tekrar edenler TAM OLARAK commit edilemeyen son turun komutlarının olayları olmalı: ne eksik ne fazla
+            // The repeats must be EXACTLY the events of the last, uncommitted round: no fewer, no more
             int duplicates = 0;
             for (long off = committedAtCrash; off < crashing.attemptedOffset; off++) {
                 duplicates += eventsPerCommand.get((int) (off - startOffset));
             }
-            assertTrue(duplicates > 0, "Senaryo gerçekten oluşmadı: commit edilemeyen turda olay yok");
+            assertTrue(duplicates > 0, "The scenario did not really happen: the uncommitted round has no events");
             assertEquals(expectedEvents.size() + duplicates, actual.size(),
-                    "Yalnızca commit edilemeyen turun (offset " + committedAtCrash + ".." + crashing.attemptedOffset
-                            + ") olayları tekrarlanmalı");
+                    "Only the events of the uncommitted round (offset " + committedAtCrash + ".." + crashing.attemptedOffset
+                            + ") may be repeated");
         }
     }
 
-    // ------------------------------------------------------------------ yardımcılar
+    // ------------------------------------------------------------------ helpers
 
     static KafkaCommandConsumer newLoop(String symbol, KafkaConsumer<String, String> consumer,
                                         KafkaProducer<String, String> producer) {
@@ -212,8 +212,8 @@ class KafkaCrashRecoveryIT {
     }
 
     /**
-     * Testler aynı container'ı paylaşır: her test yalnızca kendi sembolünü işler (filtre) ve commit'leri
-     * birbirine karışmasın diye kendi consumer group'unu kullanır.
+     * Tests share one container: each test processes only its own symbol (filter) and uses its own consumer group
+     * so that commits do not mix.
      */
     static Properties consumerProps(String bootstrap, String symbol) {
         Properties p = EngineApp.consumerProps(bootstrap);
@@ -223,9 +223,9 @@ class KafkaCrashRecoveryIT {
     }
 
     /**
-     * RandomizedEngineContractTest'e benzer, seed'li komut dizisi. Zaman = adım × 1000 ms.
-     * %5'i daha önce gönderilmiş bir emrin kopyası (aynı hesap + clientOrderId): çökmeden sonra da
-     * reddedilmeleri gerekir, yani görülmüş id kümesi replay ile doğru kurulmalı.
+     * A seeded command sequence similar to RandomizedEngineContractTest. Time = step × 1000 ms.
+     * 5% are duplicates of an earlier order (same account + clientOrderId): they must be rejected after a crash too,
+     * so the seen-id set must be rebuilt correctly by replay.
      */
     static List<EngineCommand> randomCommands(long seed) {
         Random rnd = new Random(seed);
@@ -256,21 +256,21 @@ class KafkaCrashRecoveryIT {
         return out;
     }
 
-    /** Defterin karşılaştırılabilir tam dökümü: taraf, fiyat, FIFO sırasıyla emirler ve kalanları. */
+    /** A comparable full dump of the book: side, price, and orders with their remainders in FIFO order. */
     static List<String> snapshot(OrderBook book) {
         List<String> out = new ArrayList<>();
         for (Side side : Side.values()) {
             for (long price : book.priceLevels(side)) {
                 for (Order o : book.ordersAt(side, price)) {
                     out.add(side + " " + price + " id=" + o.orderId() + " acc=" + o.accountId()
-                            + " kalan=" + o.remainingQuantity() + " seq=" + o.sequence());
+                            + " remaining=" + o.remainingQuantity() + " seq=" + o.sequence());
                 }
             }
         }
         return out;
     }
 
-    /** engine-events'i baştan okur, yalnızca bu sembolün olaylarını döndürür. */
+    /** Reads engine-events from the beginning and returns only this symbol's events. */
     static List<String> readEvents(String bootstrap, String symbol) {
         Properties p = new Properties();
         p.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrap);

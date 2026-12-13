@@ -6,7 +6,7 @@ import com.exchange.engine.event.EventListener;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Testlerde motorun ürettiği olayları sırasıyla toplar. */
+/** Collects the events the engine produces in tests, in order. */
 public final class RecordingListener implements EventListener {
 
     private final List<EngineEvent> events = new ArrayList<>();
@@ -20,12 +20,12 @@ public final class RecordingListener implements EventListener {
         return List.copyOf(events);
     }
 
-    /** Belirli türdeki olaylar, sırasıyla. Örn: ofType(TradeExecuted.class) */
+    /** Events of a given type, in order. E.g. ofType(TradeExecuted.class) */
     public <T extends EngineEvent> List<T> ofType(Class<T> type) {
         return events.stream().filter(type::isInstance).map(type::cast).toList();
     }
 
-    /** O ana kadarki olayları siler. "Hazırlık" adımlarından sonra temiz başlamak için. */
+    /** Clears the events so far. For a clean start after "setup" steps. */
     public void clear() {
         events.clear();
     }

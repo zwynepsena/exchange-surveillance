@@ -13,8 +13,8 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * Her OrderBook uygulamasının geçmesi gereken testler.
- * Yeni bir defter yazınca (ör. ArrayOrderBook) bu sınıfı extend edip newBook()'u doldurman yeterli.
+ * Tests every OrderBook implementation must pass.
+ * For a new book (e.g. ArrayOrderBook), extend this class and implement newBook().
  */
 public abstract class OrderBookContractTest {
 
@@ -34,7 +34,7 @@ public abstract class OrderBookContractTest {
     }
 
     @Test
-    @DisplayName("Boş defter: en iyi fiyat yok, peek/poll null")
+    @DisplayName("Empty book: no best price, peek/poll return null")
     void emptyBook() {
         for (Side s : Side.values()) {
             assertTrue(book.isEmpty(s));
@@ -49,7 +49,7 @@ public abstract class OrderBookContractTest {
     }
 
     @Test
-    @DisplayName("Tek emir ekle: doğru taraf, doğru en iyi fiyat")
+    @DisplayName("Adding one order: right side, right best price")
     void addSingle() {
         Order o = limit(1, Side.BUY, 100, 5);
         book.add(o);
@@ -63,7 +63,7 @@ public abstract class OrderBookContractTest {
     }
 
     @Test
-    @DisplayName("BUY tarafında en iyi fiyat en YÜKSEK fiyattır")
+    @DisplayName("On the BUY side the best price is the HIGHEST price")
     void bidBestIsHighest() {
         book.add(limit(1, Side.BUY, 99, 1));
         book.add(limit(2, Side.BUY, 101, 1));
@@ -74,7 +74,7 @@ public abstract class OrderBookContractTest {
     }
 
     @Test
-    @DisplayName("SELL tarafında en iyi fiyat en DÜŞÜK fiyattır")
+    @DisplayName("On the SELL side the best price is the LOWEST price")
     void askBestIsLowest() {
         book.add(limit(1, Side.SELL, 101, 1));
         book.add(limit(2, Side.SELL, 99, 1));
@@ -85,7 +85,7 @@ public abstract class OrderBookContractTest {
     }
 
     @Test
-    @DisplayName("Aynı fiyatta FIFO: önce eklenen önce çıkar")
+    @DisplayName("FIFO at the same price: first added, first out")
     void fifoWithinLevel() {
         Order a = limit(1, Side.SELL, 100, 1);
         Order b = limit(2, Side.SELL, 100, 2);
@@ -101,7 +101,7 @@ public abstract class OrderBookContractTest {
     }
 
     @Test
-    @DisplayName("Seviye boşalınca silinir ve en iyi fiyat bir sonraki seviyeye geçer")
+    @DisplayName("An emptied level is removed and the best price moves to the next level")
     void bestPriceMovesWhenLevelEmpties() {
         book.add(limit(1, Side.SELL, 100, 1));
         book.add(limit(2, Side.SELL, 105, 1));
@@ -113,7 +113,7 @@ public abstract class OrderBookContractTest {
     }
 
     @Test
-    @DisplayName("remove: seviyenin ortasındaki emri çıkarır, sıra korunur")
+    @DisplayName("remove: takes out an order from the middle of a level, order is preserved")
     void removeFromMiddle() {
         Order a = limit(1, Side.BUY, 100, 1);
         Order b = limit(2, Side.BUY, 100, 1);
@@ -127,7 +127,7 @@ public abstract class OrderBookContractTest {
     }
 
     @Test
-    @DisplayName("remove: seviyedeki son emir çıkınca seviye silinir")
+    @DisplayName("remove: the level is removed when its last order goes")
     void removeLastInLevel() {
         book.add(limit(1, Side.BUY, 100, 1));
         book.add(limit(2, Side.BUY, 99, 1));
@@ -138,7 +138,7 @@ public abstract class OrderBookContractTest {
     }
 
     @Test
-    @DisplayName("remove: olmayan emir için null döner, defter değişmez")
+    @DisplayName("remove: returns null for a missing order, book unchanged")
     void removeUnknown() {
         book.add(limit(1, Side.BUY, 100, 1));
         assertNull(book.remove(42));
@@ -147,7 +147,7 @@ public abstract class OrderBookContractTest {
     }
 
     @Test
-    @DisplayName("pollBest ile çıkan emir artık get() ile bulunmaz")
+    @DisplayName("An order taken by pollBest can no longer be found with get()")
     void pollRemovesFromIndex() {
         book.add(limit(1, Side.SELL, 100, 1));
         book.pollBest(Side.SELL);
@@ -157,14 +157,14 @@ public abstract class OrderBookContractTest {
     }
 
     @Test
-    @DisplayName("Aynı orderId iki kez eklenemez")
+    @DisplayName("The same orderId cannot be added twice")
     void duplicateIdRejected() {
         book.add(limit(1, Side.BUY, 100, 1));
         assertThrows(IllegalStateException.class, () -> book.add(limit(1, Side.BUY, 101, 1)));
     }
 
     @Test
-    @DisplayName("quantityAt kısmi dolumdan sonra güncel kalan miktarı gösterir")
+    @DisplayName("quantityAt shows the current remaining quantity after a partial fill")
     void quantityReflectsPartialFill() {
         Order o = limit(1, Side.SELL, 100, 10);
         book.add(o);

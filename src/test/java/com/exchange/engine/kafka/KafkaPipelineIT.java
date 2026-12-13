@@ -31,9 +31,9 @@ import static com.exchange.engine.model.Side.SELL;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * Uçtan uca: gerçek Kafka (Docker) → KafkaCommandConsumer → MatchingEngine → KafkaEventPublisher → gerçek Kafka.
- * Çalıştırmak için Docker açık olmalı:  mvn verify
- * Docker yoksa test atlanır (başarısız sayılmaz).
+ * End to end: real Kafka (Docker) → KafkaCommandConsumer → MatchingEngine → KafkaEventPublisher → real Kafka.
+ * Docker must be running:  mvn verify
+ * Without Docker the test is skipped (not counted as a failure).
  */
 @Testcontainers(disabledWithoutDocker = true)
 class KafkaPipelineIT {
@@ -53,12 +53,12 @@ class KafkaPipelineIT {
     }
 
     @Test
-    @DisplayName("Komutlar Kafka'dan okunur, olaylar Kafka'ya yazılır, offset ancak sonra commit edilir")
+    @DisplayName("Commands are read from Kafka, events written to Kafka, and only then is the offset committed")
     void endToEnd() throws Exception {
         String bootstrap = KAFKA.getBootstrapServers();
         JsonCodec codec = new JsonCodec();
 
-        // 1. Dışarıdan (ileride Python simülasyonu) komut gönder
+        // 1. Send commands from outside (as the Python simulator does)
         try (var p = new KafkaProducer<String, String>(EngineApp.producerProps(bootstrap))) {
             p.send(new ProducerRecord<>(Topics.ORDERS, SYM, codec.encodeCommand(SYM, NewOrderCommand.limit(1_000, 1, "o1", SELL, 10_000_000, 10))));
             p.send(new ProducerRecord<>(Topics.ORDERS, SYM, codec.encodeCommand(SYM, NewOrderCommand.limit(2_000, 2, "o2", BUY, 10_000_000, 4))));
@@ -66,7 +66,7 @@ class KafkaPipelineIT {
             p.send(new ProducerRecord<>(Topics.ORDERS, SYM, codec.encodeCommand(SYM, new CancelCommand(3_000, 1))));
         }
 
-        // 2. Motoru gerçek Kafka'ya bağla, komutlar bitene kadar döndür
+        // 2. Connect the engine to real Kafka and run it until the commands are consumed
         TopicPartition orders0 = new TopicPartition(Topics.ORDERS, 0);
         try (var producer = new KafkaProducer<String, String>(EngineApp.producerProps(bootstrap));
              var consumer = new KafkaConsumer<String, String>(EngineApp.consumerProps(bootstrap))) {
@@ -86,21 +86,21 @@ class KafkaPipelineIT {
 
             var committed = consumer.committed(Set.of(orders0)).get(orders0);
             assertNotNull(committed);
-            assertEquals(4, committed.offset(), "4 mesajın hepsi (bozuk olan dahil) geçilmiş olmalı");
+            assertEquals(4, committed.offset(), "All 4 messages (the malformed one included) must be passed");
         }
 
-        // 3. engine-events'i baştan oku (ileride Python gözetim tarafı)
+        // 3. Read engine-events from the beginning (as the Python surveillance side does)
         List<ConsumerRecord<String, String>> events = readAll(bootstrap);
 
         assertEquals(List.of("OrderAccepted", "OrderRested", "OrderAccepted", "TradeExecuted", "OrderCancelled"),
                 events.stream().map(r -> r.value().replaceAll(".*\"type\":\"(\\w+)\".*", "$1")).toList());
-        assertTrue(events.stream().allMatch(r -> SYM.equals(r.key())), "Key = sembol");
-        assertTrue(events.get(3).value().contains("\"price\":10000000,"), "Fiyat tam sayı olarak yazılmalı");
+        assertTrue(events.stream().allMatch(r -> SYM.equals(r.key())), "Key = symbol");
+        assertTrue(events.get(3).value().contains("\"price\":10000000,"), "The price must be written as an integer");
         assertTrue(events.get(4).value().contains("\"cancelledQuantity\":6"));
         assertTrue(events.get(4).value().contains("\"timestamp\":3000"));
     }
 
-    /** engine-events'i baştan okur. Olaylar gelmeye başladıktan sonra 2 sn sessizlik olunca durur (fazla olay da yakalansın). */
+    /** Reads engine-events from the beginning. Stops after 2 s of silence once events have started arriving (so extra events are caught too). */
     private static List<ConsumerRecord<String, String>> readAll(String bootstrap) {
         Properties props = new Properties();
         props.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrap);

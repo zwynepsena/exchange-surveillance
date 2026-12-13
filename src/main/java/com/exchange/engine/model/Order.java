@@ -1,14 +1,14 @@
 package com.exchange.engine.model;
 
 /**
- * Motorun içindeki emir.
+ * An order inside the engine.
  *
- * Fiyat ve miktar long tutulur (Karar 2):
- *   - price    : tick cinsinden (ör. 1 tick = 0.01 TRY ise 100.000,00 TRY = 10_000_000)
- *   - quantity : en küçük birim cinsinden (ör. 1 = 1 satoshi)
- * MARKET emirlerde price = 0'dır ve kullanılmaz.
+ * Price and quantity are longs (decision 2):
+ *   - price    : in ticks (e.g. if 1 tick = 0.01 TRY, then 100,000.00 TRY = 10_000_000)
+ *   - quantity : in the smallest unit (e.g. 1 = 1 satoshi)
+ * For MARKET orders price = 0 and is not used.
  *
- * Değişebilen tek alan remainingQuantity'dir. Gerisi emrin hayatı boyunca sabittir.
+ * remainingQuantity is the only mutable field. Everything else is fixed for the order's lifetime.
  */
 public final class Order {
 
@@ -18,7 +18,7 @@ public final class Order {
     private final OrderType type;
     private final long price;
     private final long originalQuantity;
-    /** Motora giriş sırası. Aynı fiyatta önceliği bu belirler (zaman damgası değil!). */
+    /** Arrival order in the engine. This decides priority at the same price (not the timestamp!). */
     private final long sequence;
 
     private long remainingQuantity;
@@ -36,13 +36,13 @@ public final class Order {
     }
 
     /**
-     * Emrin bir kısmının (ya da tamamının) eşleştiğini kaydeder.
-     * @throws IllegalArgumentException qty <= 0 ya da kalan miktardan büyükse
+     * Records that part (or all) of the order was matched.
+     * @throws IllegalArgumentException if qty <= 0 or larger than the remaining quantity
      */
     public void fill(long qty) {
         if (qty <= 0 || qty > remainingQuantity) {
             throw new IllegalArgumentException(
-                    "Geçersiz dolum: qty=" + qty + ", kalan=" + remainingQuantity + ", orderId=" + orderId);
+                    "Invalid fill: qty=" + qty + ", remaining=" + remainingQuantity + ", orderId=" + orderId);
         }
         remainingQuantity -= qty;
     }

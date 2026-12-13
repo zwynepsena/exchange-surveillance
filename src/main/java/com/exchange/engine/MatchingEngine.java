@@ -13,16 +13,16 @@ import java.util.Objects;
 import java.util.Set;
 
 /**
- * Eşleştirme motoru. Tek bir sembol (ör. BTC/TRY) için çalışır.
+ * The matching engine. One instance serves one symbol (e.g. BTC/TRY).
  *
- * Bu sınıf thread-safe DEĞİL ve olmasına gerek yok: Planın Karar 4'üne göre her sembol için
- * tek bir thread bu motoru çağıracak (K2'de KafkaCommandConsumer içinde kuracağız). Bu sayede kilit kullanmıyoruz ve
- * aynı emir dizisi her zaman aynı sonucu veriyor (determinizm → replay mümkün).
+ * This class is NOT thread-safe and does not need to be: per decision 4 of the plan, a single thread calls the
+ * engine for each symbol (KafkaCommandConsumer). So there are no locks, and the same order sequence always
+ * produces the same result (determinism → replay is possible).
  *
- * DETERMİNİZM KURALI: Bu sınıfta System.currentTimeMillis(), Random, HashMap iterasyon sırası
- * gibi şeylere bağlı mantık OLMAMALI.
+ * DETERMINISM RULE: no logic in this class may depend on System.currentTimeMillis(), Random, HashMap iteration
+ * order or anything similar.
  *
- * Testler: MatchingEngineContractTest ve RandomizedEngineContractTest.
+ * Tests: MatchingEngineContractTest and RandomizedEngineContractTest.
  *   mvn test -Dtest=TreeMapMatchingEngineTest
  *   mvn test -Dtest=TreeMapRandomizedEngineTest
  */
@@ -37,9 +37,9 @@ public final class MatchingEngine {
     private long nextSequence = 1;
 
     /**
-     * Kabul edilmiş (accountId, clientOrderId) çiftleri: tüm zamanlar (PLAN, Karar 13).
-     * Yalnızca contains/add yapılır, ÜZERİNDE İTERASYON YAPILMAZ: HashSet sırası determinizmi etkilemez.
-     * Ayrıca kaydedilmez; replay sırasında aynı komutlarla aynı küme yeniden oluşur.
+     * Accepted (accountId, clientOrderId) pairs, for all time (PLAN.md, decision 13).
+     * Only contains/add are used; the set is NEVER ITERATED, so HashSet ordering cannot affect determinism.
+     * It is not persisted either: replaying the same commands rebuilds the same set.
      */
     private final Set<ClientOrderKey> acceptedClientOrderIds = new HashSet<>();
 
@@ -61,23 +61,23 @@ public final class MatchingEngine {
     }
 
     /**
-     * Yeni bir emri işler ve ona verilen orderId'yi döndürür (reddedilse bile id verilir).
+     * Processes a new order and returns the orderId assigned to it (an id is assigned even if it is rejected).
      *
-     * Üretilen olaylar, SIRASIYLA (hepsi cmd.timestamp() ile damgalanır):
-     *   Geçersizse: OrderRejected                                  (başka hiçbir şey olmaz)
-     *     sıra: INVALID_QUANTITY → INVALID_PRICE → DUPLICATE_CLIENT_ORDER_ID
-     *     reddedilen emir sequence tüketmez ve clientOrderId'yi HARCAMAZ (tekrar kullanılabilir)
-     *   Geçerliyse: OrderAccepted
-     *               → her eşleşme için TradeExecuted
-     *               → self-trade'e takıldıysa:  OrderCancelled(SELF_TRADE_PREVENTION) (deftere EKLENMEZ)
-     *               → LIMIT ve kalan > 0 ise:   OrderRested   (ve deftere eklenir)
-     *               → MARKET ve kalan > 0 ise:  OrderCancelled(NO_LIQUIDITY) (deftere EKLENMEZ)
+     * Events produced, IN ORDER (all stamped with cmd.timestamp()):
+     *   If invalid: OrderRejected                                  (nothing else happens)
+     *     checked in order: INVALID_QUANTITY → INVALID_PRICE → DUPLICATE_CLIENT_ORDER_ID
+     *     a rejected order uses no sequence number and does NOT use up its clientOrderId (it can be reused)
+     *   If valid:   OrderAccepted
+     *               → a TradeExecuted for every match
+     *               → if stopped by self-trade:   OrderCancelled(SELF_TRADE_PREVENTION) (does NOT rest)
+     *               → if LIMIT and remainder > 0: OrderRested   (and it is added to the book)
+     *               → if MARKET and remainder > 0: OrderCancelled(NO_LIQUIDITY) (does NOT rest)
      */
     public long submit(NewOrderCommand cmd) {
         long orderId = nextOrderId++;
         long ts = cmd.timestamp();
 
-        // 1 - Doğrulama. Reddedilen emir sequence tüketmez, deftere dokunmaz.
+        // 1 - Validation. A rejected order uses no sequence number and does not touch the book.
         if (cmd.quantity() <= 0) {
             listener.onEvent(new OrderRejected(symbol, ts, orderId, cmd.accountId(), cmd.clientOrderId(), RejectReason.INVALID_QUANTITY));
             return orderId;
@@ -94,7 +94,7 @@ public final class MatchingEngine {
             return orderId;
         }
 
-        // 2 - Kabul
+        // 2 - Acceptance
         acceptedClientOrderIds.add(key);
         long price = cmd.type() == OrderType.MARKET ? 0L : cmd.price();
         Order order = new Order(orderId, cmd.accountId(), cmd.side(), cmd.type(),
@@ -102,10 +102,10 @@ public final class MatchingEngine {
         listener.onEvent(new OrderAccepted(symbol, ts, orderId, order.accountId(), cmd.clientOrderId(), order.side(), order.type(),
                 order.price(), order.originalQuantity(), order.sequence()));
 
-        // 3 - Eşleştirme
+        // 3 - Matching
         boolean selfTradeStopped = match(order, ts);
 
-        // 4 - Kalan miktar
+        // 4 - Remainder
         if (!order.isFilled()) {
             if (selfTradeStopped) {
                 listener.onEvent(new OrderCancelled(symbol, ts, orderId, order.remainingQuantity(),
@@ -123,21 +123,21 @@ public final class MatchingEngine {
     }
 
     /**
-     * Gelen (taker) emri, karşı taraftaki en iyi emirlerle (maker) eşleştirir.
+     * Matches the incoming (taker) order against the best orders on the opposite side (makers).
      *
-     * Döngü mantığı:
-     *   taker dolmadığı sürece VE karşı taraf boş olmadığı sürece VE fiyatlar kesiştiği sürece:
-     *     - karşı tarafın en iyi emrini al (peekBest)
-     *     - maker aynı hesaba aitse DUR (self-trade önleme): o ana kadarki işlemler geçerli,
-     *       taker'ın kalanını submit iptal eder, maker'a dokunulmaz
-     *     - eşleşen miktar = ikisinin kalanının küçüğü
-     *     - ikisine de fill(miktar)
-     *     - TradeExecuted yayınla. FİYAT = MAKER'IN FİYATI (taker'ın değil!)
-     *     - maker dolduysa defterden çıkar (pollBest)
+     * Loop:
+     *   while the taker is not filled AND the opposite side is not empty AND the prices cross:
+     *     - take the best opposite order (peekBest)
+     *     - if the maker belongs to the same account, STOP (self-trade prevention): trades so far stand,
+     *       submit cancels the taker's remainder, the maker is left untouched
+     *     - matched quantity = the smaller of the two remainders
+     *     - fill(quantity) on both
+     *     - publish TradeExecuted. PRICE = THE MAKER'S PRICE (not the taker's!)
+     *     - if the maker is filled, remove it from the book (pollBest)
      *
-     * Dikkat: Kısmen dolan maker defterde YERİNDE kalır, sırasını kaybetmez.
+     * Note: a partially filled maker stays IN PLACE in the book and keeps its priority.
      *
-     * @return self-trade yüzünden durduysa true
+     * @return true if it stopped because of a self-trade
      */
     private boolean match(Order taker, long ts) {
         Side opposite = taker.side().opposite();
@@ -163,10 +163,10 @@ public final class MatchingEngine {
     }
 
     /**
-     * Taker emri, karşı tarafın bu fiyatıyla eşleşebilir mi?
-     *   MARKET → her zaman evet
-     *   LIMIT BUY  → taker.price >= karşı fiyat   (alıcı en az o kadar vermeye razı mı?)
-     *   LIMIT SELL → taker.price <= karşı fiyat   (satıcı en fazla o kadara razı mı?)
+     * Can the taker match at this opposite-side price?
+     *   MARKET     → always
+     *   LIMIT BUY  → taker.price >= opposite price   (is the buyer willing to pay at least that much?)
+     *   LIMIT SELL → taker.price <= opposite price   (is the seller willing to accept that little?)
      */
     private boolean crosses(Order taker, long oppositeBestPrice) {
         if (taker.type() == OrderType.MARKET) {
@@ -178,9 +178,9 @@ public final class MatchingEngine {
     }
 
     /**
-     * Defterde bekleyen bir emri iptal eder.
-     *   Emir defterde varsa: defterden çıkar, OrderCancelled(kalan miktar, USER_REQUESTED)
-     *   Yoksa (hiç olmamış, dolmuş veya zaten iptal edilmiş): CancelRejected(UNKNOWN_ORDER)
+     * Cancels an order resting in the book.
+     *   If it is in the book: remove it, OrderCancelled(remaining quantity, USER_REQUESTED)
+     *   Otherwise (never existed, filled or already cancelled): CancelRejected(UNKNOWN_ORDER)
      */
     public void cancel(CancelCommand cmd) {
         long ts = cmd.timestamp();

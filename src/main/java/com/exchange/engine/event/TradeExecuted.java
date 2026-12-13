@@ -3,10 +3,10 @@ package com.exchange.engine.event;
 import com.exchange.engine.model.Side;
 
 /**
- * Bir eşleşme (işlem).
- *   maker : defterde bekleyen emir
- *   taker : yeni gelip defterdeki emri "alan" emir
- * price HER ZAMAN maker'ın fiyatıdır.
+ * A match (trade).
+ *   maker : the order resting in the book
+ *   taker : the incoming order that "takes" the resting one
+ * The price is ALWAYS the maker's price.
  */
 public record TradeExecuted(String symbol, long timestamp,
                             long tradeId,

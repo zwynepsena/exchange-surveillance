@@ -21,40 +21,40 @@ import java.util.Set;
 import java.util.function.Predicate;
 
 /**
- * "orders" topic'ini okuyup komutları motorlara veren döngü. TEK THREAD'de çalışır (PLAN, Karar 4):
- * motor thread-safe değil ve olmasına gerek yok.
+ * The loop that reads the "orders" topic and feeds commands to the engines. Runs on a SINGLE THREAD
+ * (PLAN.md, decision 4): the engine is not thread-safe and does not need to be.
  *
- * ÇOK SEMBOL (B2, SIMULATION.md §4): her sembolün kendi MatchingEngine'i ve defteri vardır; bir sembolün ilk
- * komutu geldiğinde oluşturulur. Her motor yalnızca kendi sembolünün komutlarını, geliş sırasıyla görür
- * (aynı sembolün komutları key = sembol sayesinde hep aynı partition'dadır), bu yüzden determinizm korunur.
+ * MULTIPLE SYMBOLS (B2, SIMULATION.md §4): every symbol has its own MatchingEngine and book, created when the
+ * symbol's first command arrives. Each engine sees only its own symbol's commands, in arrival order (with
+ * key = symbol, all commands of a symbol are on the same partition), so determinism is preserved.
  *
- * SEMBOL ↔ PARTITION: determinizm, bir sembolün bütün komutlarının TEK partition'dan, sırayla gelmesine dayanır
- * (üretici key = sembol kullanmalı). Döngü her sembolün ilk görüldüğü partition'ı hatırlar; aynı sembol başka
- * bir partition'da görünürse IllegalStateException ile DURUR (commit etmeden). İki partition arasındaki sıra
- * tanımsız olduğundan böyle bir akışı işlemeye devam etmek, replay'de farklı defter üretebilirdi.
+ * SYMBOL ↔ PARTITION: determinism relies on all commands of a symbol arriving, in order, from ONE partition
+ * (producers must use key = symbol). The loop remembers the partition each symbol was first seen on; if the same
+ * symbol shows up on another partition it STOPS with IllegalStateException (without committing). The order
+ * between two partitions is undefined, so carrying on with such a stream could rebuild a different book on replay.
  *
- * Her poll turunda sıra (PLAN, kritik nokta 3):
- *   1. Gelen bütün komutları sırayla motora ver
- *   2. publisher.flush()  → bu komutların olayları Kafka'ya YAZILDI
- *   3. offset commit       → ancak şimdi "bu komutlar işlendi" de
- * Çökme 2 ile 3 arasında olursa o turun komutları yeniden işlenir ve olayları tekrar yazılır
- * (at-least-once). Motor deterministik olduğu için tekrar yazılan olaylar BİREBİR aynıdır;
- * okuyan taraf (ör. tradeId ile) tekrarı ayıklayabilir.
+ * Order of each poll round (PLAN.md, critical point 3):
+ *   1. Feed all incoming commands to the engine, in order
+ *   2. publisher.flush()  → the events of these commands are WRITTEN to Kafka
+ *   3. offset commit      → only now say "these commands are processed"
+ * If a crash happens between 2 and 3, that round's commands are processed again and their events are written
+ * again (at-least-once). Because the engine is deterministic, the rewritten events are IDENTICAL; readers can
+ * de-duplicate them (e.g. by tradeId).
  *
- * YENİDEN BAŞLATMA = BAŞTAN REPLAY (K3). prepare() "orders"ı en baştan okumaya ayarlar. Aşağıdaki kurallar
- * HER PARTITION İÇİN AYRI işler (bir partition replay'i bitirmişken diğeri sürüyor olabilir):
- *   - Daha önce commit edilmiş offset'ten önceki komutlar motora yine verilir (defter birebir yeniden kurulur)
- *     ama olayları YAYINLANMAZ: onlar zaten engine-events'te.
- *   - Commit edilmiş offset'e ulaşınca yayın normal devam eder.
- *   - Replay sürerken offset commit EDİLMEZ; yoksa commit edilmiş offset geriye gider ve
- *     replay ortasındaki bir çökmeden sonra eski olaylar tekrar yayınlanır.
- * Bu yüzden "orders" hiç silinmemeli (retention.ms=-1, docker-compose.yml).
+ * RESTART = REPLAY FROM THE BEGINNING (K3). prepare() sets "orders" to be read from the start. The rules below
+ * apply to EACH PARTITION SEPARATELY (one partition may have finished replaying while another has not):
+ *   - Commands before the previously committed offset are fed to the engine again (the book is rebuilt exactly)
+ *     but their events are NOT PUBLISHED: they are already in engine-events.
+ *   - Once the committed offset is reached, publishing continues normally.
+ *   - No offset is committed while replay is in progress; otherwise the committed offset would move backwards and,
+ *     after a crash in the middle of a replay, old events would be published again.
+ * That is why "orders" must never be deleted (retention.ms=-1, docker-compose.yml).
  *
- * Bozuk mesajlar (okunamayan JSON, bilinmeyen tür, başka sembol) loglanır, ATLANIR ve offset'leri
- * commit edilir: tek bir bozuk mesaj borsayı durdurmamalı, yeniden başlayınca da aynı mesaja takılmamalı.
- * Geçersiz EMİRLER (ör. miktar 0) bozuk mesaj değildir: motora gider, OrderRejected üretir.
- * Motorun kendi hataları (bug) ise atlanmaz: döngü durur, offset commit edilmez. Defterin durumu
- * artık güvenilir değildir; yanlış defterle devam etmek durmaktan kötüdür.
+ * Malformed messages (unreadable JSON, unknown type, filtered-out symbol) are logged, SKIPPED and their offsets
+ * committed: a single bad message must not stop the exchange, nor block it again after a restart.
+ * Invalid ORDERS (e.g. quantity 0) are not malformed messages: they go to the engine and produce OrderRejected.
+ * The engine's own errors (bugs) are not skipped: the loop stops and the offset is not committed. The book's
+ * state can no longer be trusted, and carrying on with a wrong book is worse than stopping.
  */
 public final class KafkaCommandConsumer implements Runnable {
 
@@ -66,29 +66,29 @@ public final class KafkaCommandConsumer implements Runnable {
     private final JsonCodec codec;
     private final Predicate<String> acceptsSymbol;
 
-    /** sembol → motor. Yalnızca get/computeIfAbsent; üzerinde iterasyonla karar verilmez (determinizm). */
+    /** symbol → engine. Only get/computeIfAbsent; no decision is ever made by iterating over it (determinism). */
     private final Map<String, MatchingEngine> engines = new HashMap<>();
 
-    /** sembol → komutlarının geldiği partition (ilk görüldüğü yer). */
+    /** symbol → the partition its commands come from (where it was first seen). */
     private final Map<String, Integer> symbolPartition = new HashMap<>();
 
-    /** partition → bu offset'ten ÖNCEKİ komutlar replay (olay yayınlanmaz). Boşsa replay yok. */
+    /** partition → commands BEFORE this offset are replay (no events published). Empty = no replay. */
     private final Map<TopicPartition, Long> replayUntil = new HashMap<>();
 
     private volatile boolean running = true;
     private long skipped;
     private long replayed;
 
-    /** Bütün sembolleri işler. */
+    /** Handles every symbol. */
     public KafkaCommandConsumer(Consumer<String, String> consumer, KafkaEventPublisher publisher, JsonCodec codec) {
         this(consumer, publisher, codec, symbol -> true);
     }
 
     /**
-     * YALNIZCA TESTLER İÇİN: acceptsSymbol dışındaki semboller atlanır ve offset'leri commit edilir. Aynı
-     * consumer group'u paylaşan farklı filtreli süreçler birbirinin komutlarını kaybeder; bu yüzden üretimde
-     * (EngineApp) kullanılmaz. Testlerde paylaşılan Kafka container'ında her testi kendi sembolüne ve kendi
-     * group'una ayırmak için var.
+     * FOR TESTS ONLY: symbols rejected by acceptsSymbol are skipped and their offsets committed. Processes with
+     * different filters sharing a consumer group would lose each other's commands, so this is not used in
+     * production (EngineApp). It exists so that tests sharing one Kafka container can each keep to their own
+     * symbol and their own group.
      */
     KafkaCommandConsumer(Consumer<String, String> consumer, KafkaEventPublisher publisher, JsonCodec codec,
                                 Predicate<String> acceptsSymbol) {
@@ -98,24 +98,24 @@ public final class KafkaCommandConsumer implements Runnable {
         this.acceptsSymbol = acceptsSymbol;
     }
 
-    /** Sembolün motoru; o sembol için henüz komut gelmediyse null. */
+    /** The symbol's engine; null if no command has arrived for that symbol yet. */
     public MatchingEngine engine(String symbol) {
         return engines.get(symbol);
     }
 
-    /** Motoru oluşturulmuş sembol sayısı. */
+    /** Number of symbols that have an engine. */
     public int symbolCount() {
         return engines.size();
     }
 
     /**
-     * Açılış: "orders"ın bütün partition'larını atar, daha önce commit edilmiş offset'leri replay hedefi
-     * olarak kaydeder ve en baştan okumaya ayarlar. Döngüden (run / pollOnce) önce BİR KEZ çağrılır.
+     * Start-up: assigns every partition of "orders", records previously committed offsets as replay targets and
+     * seeks to the beginning. Called ONCE before the loop (run / pollOnce).
      *
-     * Grup üyeliği (subscribe) yerine doğrudan atama: bu sembollerin tek motoru biziz, rebalance istemiyoruz.
-     * Offset commit'i yine group.id üzerinden çalışır.
+     * Direct assignment instead of group membership (subscribe): we are the only engine for these symbols and
+     * want no rebalancing. Offset commits still go through group.id.
      *
-     * @return replay edilecek toplam komut sayısı (0 = motor ilk kez çalışıyor)
+     * @return total number of commands to replay (0 = the engine is running for the first time)
      */
     public long prepare() {
         List<TopicPartition> partitions = consumer.partitionsFor(Topics.ORDERS).stream()
@@ -134,12 +134,12 @@ public final class KafkaCommandConsumer implements Runnable {
         }
         consumer.seekToBeginning(partitions);
         if (total > 0) {
-            log.info("Replay başlıyor: {} komut baştan işlenecek, olayları yayınlanmayacak ({})", total, replayUntil);
+            log.info("Replay starting: {} commands will be reprocessed from the start without publishing their events ({})", total, replayUntil);
         }
         return total;
     }
 
-    /** shutdown() çağrılana kadar çalışır. Önce prepare() çağrılmış olmalı. */
+    /** Runs until shutdown() is called. prepare() must have been called first. */
     @Override
     public void run() {
         try {
@@ -153,13 +153,13 @@ public final class KafkaCommandConsumer implements Runnable {
         }
     }
 
-    /** Başka bir thread'den güvenle çağrılabilir: bekleyen poll'u uyandırır, döngü biter. */
+    /** Safe to call from another thread: wakes up a pending poll and the loop ends. */
     public void shutdown() {
         running = false;
         consumer.wakeup();
     }
 
-    /** Tek bir poll turu. Testler döngüyü adım adım sürmek için bunu kullanır. Motora verilen komut sayısını döndürür. */
+    /** A single poll round. Tests use it to drive the loop step by step. Returns the number of commands fed to engines. */
     public int pollOnce(Duration timeout) {
         ConsumerRecords<String, String> records = consumer.poll(timeout);
         if (records.isEmpty()) {
@@ -182,7 +182,7 @@ public final class KafkaCommandConsumer implements Runnable {
         return processed;
     }
 
-    /** Hâlâ replay edilecek komut kaldı mı? */
+    /** Are there still commands left to replay? */
     public boolean isReplaying() {
         for (var e : replayUntil.entrySet()) {
             if (consumer.position(e.getKey()) < e.getValue()) {
@@ -192,12 +192,12 @@ public final class KafkaCommandConsumer implements Runnable {
         return false;
     }
 
-    /** Atlanan (bozuk ya da başka sembole ait) mesaj sayısı. */
+    /** Number of skipped messages (malformed or filtered out). */
     public long skippedCount() {
         return skipped;
     }
 
-    /** Replay sırasında motora yeniden verilen komut sayısı. */
+    /** Number of commands fed to engines again during replay. */
     public long replayedCount() {
         return replayed;
     }
@@ -207,7 +207,7 @@ public final class KafkaCommandConsumer implements Runnable {
         return until != null && record.offset() < until;
     }
 
-    /** Yalnızca replay hedefini geçmiş partition'ların offset'ini commit eder (commit asla geriye gitmez). */
+    /** Commits offsets only for partitions past their replay target (a commit never moves backwards). */
     private void commitPastReplay(Set<TopicPartition> partitions) {
         Map<TopicPartition, OffsetAndMetadata> offsets = new HashMap<>();
         for (TopicPartition tp : partitions) {
@@ -217,7 +217,7 @@ public final class KafkaCommandConsumer implements Runnable {
                 offsets.put(tp, new OffsetAndMetadata(position));
                 if (until != null) {
                     replayUntil.remove(tp);
-                    log.info("Replay bitti ({}): defter yeniden kuruldu, yayın devam ediyor", tp);
+                    log.info("Replay finished ({}): books rebuilt, publishing resumes", tp);
                 }
             }
         }
@@ -235,7 +235,7 @@ public final class KafkaCommandConsumer implements Runnable {
             return false;
         }
         if (!acceptsSymbol.test(inbound.symbol())) {
-            skip(record, "Sembol bu sürecin filtresi dışında: " + inbound.symbol(), replaying);
+            skip(record, "Symbol is outside this process's filter: " + inbound.symbol(), replaying);
             return false;
         }
         checkPartition(inbound.symbol(), record);
@@ -251,18 +251,18 @@ public final class KafkaCommandConsumer implements Runnable {
     private void checkPartition(String symbol, ConsumerRecord<String, String> record) {
         Integer expected = symbolPartition.putIfAbsent(symbol, record.partition());
         if (expected != null && expected != record.partition()) {
-            throw new IllegalStateException("Sembol " + symbol + " partition " + expected + "'de görülmüştü, şimdi "
-                    + record.partition() + "'de (offset " + record.offset() + "). Üretici key = sembol kullanmalı;"
-                    + " aksi hâlde sembolün komut sırası tanımsız olur.");
+            throw new IllegalStateException("Symbol " + symbol + " was seen on partition " + expected + ", now on "
+                    + record.partition() + " (offset " + record.offset() + "). Producers must use key = symbol;"
+                    + " otherwise the symbol's command order is undefined.");
         }
     }
 
     private void skip(ConsumerRecord<String, String> record, String reason, boolean replaying) {
         skipped++;
         if (replaying) {
-            log.debug("Mesaj atlandı (replay, partition={}, offset={}): {}", record.partition(), record.offset(), reason);
+            log.debug("Message skipped (replay, partition={}, offset={}): {}", record.partition(), record.offset(), reason);
         } else {
-            log.warn("Mesaj atlandı (partition={}, offset={}): {}", record.partition(), record.offset(), reason);
+            log.warn("Message skipped (partition={}, offset={}): {}", record.partition(), record.offset(), reason);
         }
     }
 }

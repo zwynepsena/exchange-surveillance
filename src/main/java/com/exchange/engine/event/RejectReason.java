@@ -1,15 +1,15 @@
 package com.exchange.engine.event;
 
 public enum RejectReason {
-    /** Miktar <= 0 */
+    /** Quantity <= 0 */
     INVALID_QUANTITY,
-    /** LIMIT emirde fiyat <= 0 */
+    /** Price <= 0 on a LIMIT order */
     INVALID_PRICE,
     /**
-     * Bu hesap bu clientOrderId ile daha önce KABUL EDİLMİŞ bir emir gönderdi (tüm zamanlar; emir dolmuş,
-     * iptal edilmiş olsa da). Reddedilmiş bir emrin id'si harcanmaz, tekrar kullanılabilir (PLAN, Karar 13).
+     * This account already had an order ACCEPTED with this clientOrderId (for all time, even if that order has since
+     * filled or been cancelled). The id of a rejected order is not used up and may be reused (PLAN.md, decision 13).
      */
     DUPLICATE_CLIENT_ORDER_ID,
-    /** İptal edilmek istenen emir defterde yok */
+    /** The order to be cancelled is not in the book */
     UNKNOWN_ORDER
 }

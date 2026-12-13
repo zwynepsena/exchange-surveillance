@@ -104,7 +104,7 @@
 
 ### B1 — Alanı öğrenme (2-3 gün) ✅
 - [x] Wash trading, spoofing, layering, pump & dump: tanımlar ve verideki izleri
-- [x] Kısa bir not yaz, README'nin bir bölümü olacak → [`docs/B1-MANIPULASYON.md`](B1-MANIPULASYON.md)
+- [x] Kısa bir not yaz, README'nin bir bölümü olacak → [`docs/B1-MANIPULATION.md`](B1-MANIPULATION.md)
 
 ### B2 — Simülasyon (1-1,5 hafta)
 - [ ] Python Kafka producer ile `orders`'a emir gönderen trader'lar

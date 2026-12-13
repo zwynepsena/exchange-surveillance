@@ -1,13 +1,13 @@
 """
-Trader'lar (SIMULATION.md §2). Her trader kendi seed'li üretecini kullanır; birinin davranışını değiştirmek
-ötekilerin rastgele sayılarını kaydırmaz.
+Traders (SIMULATION.md §2). Each trader uses its own seeded generator, so changing one trader's behaviour does
+not shift the random numbers of the others.
 
-Trader'lar piyasayı yalnızca ctx üzerinden görür:
-  ctx.book      : engine-events'ten kurulan defter görünümü (önceki tick'lerin sonucu)
-  ctx.ref       : referans fiyat. YALNIZCA normal trader'lar kullanır; manipülatörler defteri kullanır.
-  ctx.position  : hesabın net pozisyonu (TradeExecuted olaylarından)
-  ctx.order_id  : gönderilmiş bir emrin motorun verdiği orderId'si (kabul edildiyse)
-Komutlar ctx.new_order / ctx.cancel ile verilir; bir trader'ın bir tick'teki komutları art arda gider.
+Traders see the market only through ctx:
+  ctx.book      : the book view built from engine-events (the result of earlier ticks)
+  ctx.ref       : reference price. Used ONLY by normal traders; manipulators use the book.
+  ctx.position  : the account's net position (from TradeExecuted events)
+  ctx.order_id  : the orderId the engine gave a sent order (if it was accepted)
+Commands are sent with ctx.new_order / ctx.cancel; a trader's commands within one tick go out back to back.
 """
 from __future__ import annotations
 
@@ -23,9 +23,9 @@ def _qty(rng, median: float, sigma: float) -> int:
 
 
 def noise_step(ctx, rng, p: dict, account: int, anchor: int | None) -> None:
-    """Gürültü trader'ı davranışı. Manipülatörlerin "normal görünen" arka plan işlemleri de bunu kullanır."""
+    """Noise-trader behaviour. The manipulators' "normal-looking" background activity uses it too."""
     own = ctx.book.orders_of(account)
-    if own:                                   # sabrı biten emirler her tick iptal edilir
+    if own:                                   # orders past their patience are cancelled every tick
         patience_ms = p["patience"] * 1000
         for oid in [oid for oid, o in own.items() if ctx.now_ms - o.ts >= patience_ms]:
             ctx.cancel(oid)
@@ -42,7 +42,7 @@ def noise_step(ctx, rng, p: dict, account: int, anchor: int | None) -> None:
         ctx.new_order(account, side, MARKET, 0, qty)
         return
     if rng.random() < p["aggressive_prob"]:
-        offset = -int(rng.integers(1, 3))            # karşı tarafa geçen limit emir
+        offset = -int(rng.integers(1, 3))            # limit order that crosses to the other side
     else:
         offset = int(rng.integers(0, p["max_offset"] + 1))
     price = anchor - offset if side == BUY else anchor + offset
@@ -50,7 +50,7 @@ def noise_step(ctx, rng, p: dict, account: int, anchor: int | None) -> None:
 
 
 def book_anchor(book) -> int | None:
-    """Manipülatörlerin referansı: defterin ortası (yoksa son işlem)."""
+    """The manipulators' reference: the book mid (or the last trade if there is none)."""
     m2 = book.mid2()
     if m2 is not None:
         return m2 // 2
@@ -80,8 +80,9 @@ class NoiseTrader(Trader):
 
 class MarketMaker(Trader):
     """
-    Referansın iki yanında merdiven. Referans eşiği aşınca (en fazla min_requote_interval tick'te bir) merdiveni
-    kaydırır: artık merdivende olmayan emirleri iptal eder, eksik seviyeleri ekler. Arada dolan seviyeleri doldurur.
+    A ladder on both sides of the reference. When the reference moves past the threshold (at most once every
+    min_requote_interval ticks) it shifts the ladder: cancels orders no longer on the ladder and adds missing levels.
+    In between it refills levels that were filled.
     """
     kind = "market_maker"
 
@@ -122,7 +123,7 @@ class MarketMaker(Trader):
 
 
 class MomentumTrader(Trader):
-    """Son işlemlerin eğilimi (+ defter dengesizliği) yönünde agresif emir. Spoofing'e "kanan" taraf."""
+    """Aggressive orders in the direction of the recent trade trend (+ book imbalance). The side that "falls for" spoofing."""
     kind = "momentum"
 
     def __init__(self, *a):
@@ -155,7 +156,7 @@ class MomentumTrader(Trader):
 
 
 class LargeInvestor(Trader):
-    """Tek yönde büyük hedef pozisyonu dilim dilim toplar (TWAP benzeri)."""
+    """Builds a large one-sided target position slice by slice (TWAP-like)."""
     kind = "large_investor"
 
     def __init__(self, *a):
@@ -184,10 +185,10 @@ class LargeInvestor(Trader):
 
 class WashRing(Trader):
     """
-    Wash trading halkası (B1 §3). Seanslar hâlinde: seansta birkaç kez, halkadaki bir hesap spread'in İÇİNE
-    emir koyar (sıranın başına geçsin), halkadaki bir başkası 0-2 tick sonra aynı fiyattan karşılar.
-    Yönler sırayla değişir, net pozisyon sıfıra yakın kalır. Halka dışıyla da "normal" işlem yapar
-    (outside_ratio kadar); bunlar manipülatif sayılmaz.
+    Wash-trading ring (B1 §3). Works in sessions: a few times per session, one ring account places an order INSIDE
+    the spread (so it is first in the queue) and another ring account takes it at the same price 0-2 ticks later.
+    Directions alternate, so the net position stays near zero. The ring also trades "normally" with outsiders
+    (outside_ratio of its orders); those do not count as manipulative.
     """
     kind = "wash"
     manipulator = True
@@ -195,7 +196,7 @@ class WashRing(Trader):
     def __init__(self, *a):
         super().__init__(*a)
         p, k = self.p, len(self.accounts)
-        # Arka plan sıklığı: halka dışı emirlerin oranı outside_ratio olsun
+        # Background rate: chosen so that outside_ratio of the orders are non-ring orders
         sessions = self.ticks / (p["session_gap"] + p["trades_per_session"] * p["trade_interval"])
         wash_orders = 2 * p["trades_per_session"] * sessions
         r = p["outside_ratio"]
@@ -205,8 +206,8 @@ class WashRing(Trader):
         self.episode = None
         self.trades_left = 0
         self.next_trade = 0
-        self.pending = None          # (vade tick'i, karşılayan hesap, ilk bacağın cid'i, taraf, fiyat)
-        self.legs: list[str] = []    # artığı kalabilecek bacakların cid'leri
+        self.pending = None          # (due tick, taking account, first leg's cid, side, price)
+        self.legs: list[str] = []    # cids of legs that may have a leftover
         self.turn = 0
 
     def _pair(self):
@@ -222,7 +223,7 @@ class WashRing(Trader):
             noise_step(ctx, self.rng, self.bg, acc, anchor)
         p = self.p
 
-        # 1. Bekleyen ikinci bacak: vadesi geldiyse, ilk bacak hâlâ defterdeyse karşıla
+        # 1. Pending second leg: when due, take the first leg if it is still in the book
         if self.pending is not None:
             due, taker_acc, first_cid, side, price = self.pending
             if ctx.tick < due:
@@ -236,14 +237,14 @@ class WashRing(Trader):
                                                role="wash_leg", episode=self.episode))
             return
 
-        # 2. Artakalan bacaklar (dışarıdan biri araya girdiyse) iptal edilir
+        # 2. Leftover legs (if an outsider got in between) are cancelled
         for cid in self.legs:
             oid = ctx.order_id(cid)
             if oid is not None and ctx.book.order(oid) is not None:
                 ctx.cancel(oid, episode=self.episode)
         self.legs = []
 
-        # 3. Seans başlangıcı / bitişi
+        # 3. Session start / end
         if self.episode is None:
             if ctx.tick >= self.next_session:
                 self.episode = ctx.begin_episode("wash", list(self.accounts), p["variant"], p)
@@ -256,12 +257,12 @@ class WashRing(Trader):
             self.next_session = ctx.tick + max(1, int(self.rng.exponential(p["session_gap"])))
             return
 
-        # 4. Yeni wash işlemi: spread'in içine ilk bacak, 0-2 tick sonra halkadan karşılayan
+        # 4. New wash trade: first leg inside the spread, a ring account takes it 0-2 ticks later
         if ctx.tick < self.next_trade:
             return
         b, a = ctx.book.best_bid(), ctx.book.best_ask()
         if b is None or a is None or a - b < 2:
-            self.next_trade = ctx.tick + 1          # spread'in içine sığmıyor; bekle
+            self.next_trade = ctx.tick + 1          # no room inside the spread; wait
             return
         price = int(self.rng.integers(b + 1, a))
         maker_acc, taker_acc = self._pair()
@@ -281,8 +282,8 @@ class WashRing(Trader):
 
 class Spoofer(Trader):
     """
-    Spoofing / layering (B1 §4). Döngü: bir tarafa büyük spoof emir(ler)i (en iyi fiyatın gerisine), karşı
-    tarafa küçük gerçek emir. Gerçek emir dolunca ya da ömür bitince spoof'lar iptal edilir.
+    Spoofing / layering (B1 §4). Cycle: large spoof order(s) on one side (behind the best price), a small genuine
+    order on the other side. When the genuine order fills or the lifetime ends, the spoofs are cancelled.
     """
     kind = "spoofer"
     manipulator = True
@@ -328,7 +329,7 @@ class Spoofer(Trader):
             qty = max(1, int(round(p["size_mult"] * avg_level * (0.85 + 0.3 * self.rng.random()))))
             spoof_cids.append(ctx.new_order(acc, spoof_side, LIMIT, max(1, price), qty,
                                             role="spoof", episode=episode))
-        # Gerçek emir karşı tarafta: spread varsa bir tick içeri, yoksa en iyi fiyata
+        # Genuine order on the other side: one tick inside if there is a spread, otherwise at the best price
         genuine_side = opposite(spoof_side)
         if genuine_side == SELL:
             price = a - 1 if a - b > 1 else a

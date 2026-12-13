@@ -37,7 +37,7 @@ def test_every_role_and_episode_type_appears(short_test_day):
 
 
 def test_book_view_matches_engine_book(short_day):
-    """Olaylardan kurulan defter görünümü, motorun gerçek defteriyle birebir aynı olmalı."""
+    """The book view built from events must exactly match the engine's real book."""
     gw = LocalGateway(short_day["symbol"])
     view = BookView(short_day["symbol"])
     for e in run_day(short_day, gw).events:
@@ -48,7 +48,7 @@ def test_book_view_matches_engine_book(short_day):
 
 
 def test_tick_tracker_finishes_exactly_at_last_event(short_day):
-    """Lockstep: tick'in bitişi olay akışından tam doğru çıkarılmalı; ne erken ne geç."""
+    """Lockstep: the end of a tick must be derived exactly from the event stream; neither early nor late."""
     sim = DaySimulator(short_day, LocalGateway(short_day["symbol"]))
     r = sim.run()
     by_tick_cmds = {k: list(g) for k, g in itertools.groupby(r.commands, key=lambda c: c["timestamp"] // 1000)}
@@ -58,9 +58,9 @@ def test_tick_tracker_finishes_exactly_at_last_event(short_day):
         tracker = TickTracker(cmds)
         evs = by_tick_events[k]
         for i, e in enumerate(evs):
-            assert not tracker.done, f"tick {k}: olay {i}/{len(evs)} gelmeden bitti sayıldı"
+            assert not tracker.done, f"tick {k}: counted as done before event {i}/{len(evs)} arrived"
             tracker.feed(e)
-        assert tracker.done, f"tick {k}: bütün olaylar geldi ama bitmedi sayıldı"
+        assert tracker.done, f"tick {k}: all events arrived but not counted as done"
 
 
 def test_reused_symbol_is_detected(short_day):

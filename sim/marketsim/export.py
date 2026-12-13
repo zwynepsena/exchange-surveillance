@@ -1,14 +1,15 @@
 """
-Ham veri dışa aktarımı: B3 YALNIZCA bu dosyaları okur, Kafka'yı asla.
+Raw data export: B3 reads ONLY these files, never Kafka.
 
-  data/raw/events/day=001/part-0.parquet   # günün engine-events'i, motorun yazdığı sırayla
-  data/raw/manifest.json                   # git commit, gün başına seed + config, sayılar, üretim zamanı
+  data/raw/events/day=001/part-0.parquet   # the day's engine-events, in the order the engine wrote them
+  data/raw/manifest.json                   # git commit, per-day seed + config, counts, generation time
 
-Olay tablosu "geniş"tir: her olay türünün alanları ayrı sütun, türde olmayanlar null. Sütun adları JSON'dakiyle
-aynıdır. kafka_partition / kafka_offset olayın engine-events'teki yeridir (yerel motorda null).
+The event table is "wide": each event type's fields are separate columns, null where a type lacks them. Column
+names are the same as in the JSON. kafka_partition / kafka_offset give the event's position in engine-events
+(null with the local engine).
 
-verify(): yalnızca dosyalardan, (1) manifest sayıları Parquet ile tutuyor mu, (2) her etiketli emir için tam
-olarak bir OrderAccepted/OrderRejected var mı (ve tersi), (3) komut sayısı olaylardan yeniden çıkıyor mu.
+verify(), from the files only: (1) do the manifest counts match the Parquet files, (2) does every labelled order have
+exactly one OrderAccepted/OrderRejected (and vice versa), (3) can the command count be rebuilt from the events.
 """
 from __future__ import annotations
 
@@ -51,13 +52,13 @@ def git_state(repo: Path) -> dict:
 
 
 def command_count_from_events(types: Counter, cancels_user: int) -> int:
-    """Her komutun TAM OLARAK bir sonuç olayı vardır: NewOrder → Accepted|Rejected, Cancel → Cancelled(USER)|CancelRejected."""
+    """Every command has EXACTLY one result event: NewOrder → Accepted|Rejected, Cancel → Cancelled(USER)|CancelRejected."""
     return types["OrderAccepted"] + types["OrderRejected"] + cancels_user + types["CancelRejected"]
 
 
 def write_day_events(raw: Path, day: int, events: list[dict], offsets: list[tuple[int, int]] | None) -> Path:
     if offsets is not None and len(offsets) != len(events):
-        raise ValueError(f"{len(events)} olay ama {len(offsets)} offset")
+        raise ValueError(f"{len(events)} events but {len(offsets)} offsets")
     cols = {f.name: [] for f in EVENT_SCHEMA}
     for i, e in enumerate(events):
         for name in cols:
@@ -101,7 +102,7 @@ class Manifest:
 
 
 def verify(root: Path) -> list[str]:
-    """Bütün günleri yalnızca dosyalardan doğrular. Sorun listesi döner (boş = her şey tutarlı)."""
+    """Verifies every day from the files only. Returns a list of problems (empty = everything consistent)."""
     raw = root / "raw"
     manifest = json.loads((raw / "manifest.json").read_text())
     problems: list[str] = []
@@ -115,26 +116,26 @@ def verify(root: Path) -> list[str]:
                            if t == "OrderCancelled" and r == "USER_REQUESTED")
 
         if n != m["events"]:
-            problems.append(f"{sym}: manifest {m['events']} olay, Parquet {n}")
+            problems.append(f"{sym}: manifest says {m['events']} events, Parquet has {n}")
         if dict(sorted(types.items())) != m["events_by_type"]:
-            problems.append(f"{sym}: olay türü sayıları manifest ile tutmuyor")
+            problems.append(f"{sym}: event counts by type do not match the manifest")
         if command_count_from_events(types, user_cancels) != m["commands"]:
-            problems.append(f"{sym}: olaylardan {command_count_from_events(types, user_cancels)} komut çıkıyor, "
-                            f"manifest {m['commands']}")
+            problems.append(f"{sym}: the events imply {command_count_from_events(types, user_cancels)} commands, "
+                            f"the manifest says {m['commands']}")
         if set(ev["symbol"]) != {sym}:
-            problems.append(f"{sym}: başka sembolden olay var: {set(ev['symbol']) - {sym}}")
+            problems.append(f"{sym}: events from another symbol: {set(ev['symbol']) - {sym}}")
         offs = [o for o in ev["kafka_offset"] if o is not None]
         if offs and offs != sorted(offs):
-            problems.append(f"{sym}: Kafka offset'leri sıralı değil")
+            problems.append(f"{sym}: Kafka offsets are not in order")
 
         labels = pq.read_table(root / "sim" / "labels" / "orders_labels" / f"{sym}.parquet").to_pydict()
         if len(labels["client_order_id"]) != m["order_labels"]:
-            problems.append(f"{sym}: manifest {m['order_labels']} etiket, Parquet {len(labels['client_order_id'])}")
+            problems.append(f"{sym}: manifest says {m['order_labels']} labels, Parquet has {len(labels['client_order_id'])}")
         results = Counter((s, a, c) for t, s, a, c in zip(ev["type"], ev["symbol"], ev["accountId"], ev["clientOrderId"])
                           if t in ("OrderAccepted", "OrderRejected"))
         label_keys = Counter(zip(labels["symbol"], labels["account_id"], labels["client_order_id"]))
         not_one = [k for k in label_keys if results[k] != 1 or label_keys[k] != 1]
         orphans = results.keys() - label_keys.keys()
         if not_one or orphans:
-            problems.append(f"{sym}: etiket↔olay birleşimi 1:1 değil ({len(not_one)} etiket, {len(orphans)} etiketsiz sonuç)")
+            problems.append(f"{sym}: label↔event join is not 1:1 ({len(not_one)} labels, {len(orphans)} results without a label)")
     return problems

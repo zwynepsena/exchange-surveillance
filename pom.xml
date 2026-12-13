@@ -21,8 +21,8 @@
     </properties>
 
     <dependencies>
-        <!-- K2: Kafka istemcisi ve JSON. Motor çekirdeği (engine, book, model, event) bunları KULLANMAZ;
-             yalnızca com.exchange.engine.kafka paketi kullanır. -->
+        <!-- K2: Kafka client and JSON. The engine core (engine, book, model, event) does NOT use them;
+             only the com.exchange.engine.kafka package does. -->
         <dependency>
             <groupId>org.apache.kafka</groupId>
             <artifactId>kafka-clients</artifactId>
@@ -51,7 +51,7 @@
             <version>${junit.version}</version>
             <scope>test</scope>
         </dependency>
-        <!-- Entegrasyon testi (*IT): gerçek Kafka'yı Docker'da açıp kapatır. Çalıştırmak için: mvn verify -->
+        <!-- Integration tests (*IT): start and stop a real Kafka in Docker. To run: mvn verify -->
         <dependency>
             <groupId>org.testcontainers</groupId>
             <artifactId>testcontainers-kafka</artifactId>
@@ -93,15 +93,15 @@
                     </execution>
                 </executions>
             </plugin>
-            <!-- Motoru Kafka'ya bağlı çalıştırmak için: mvn -q compile exec:exec
-                 Ayrı bir Java süreci açar: loglar görünür ve Ctrl+C ile düzgün kapanır. -->
+            <!-- To run the engine against Kafka: mvn -q compile exec:exec
+                 Starts a separate Java process: logs are visible and Ctrl+C shuts it down cleanly. -->
             <plugin>
                 <groupId>org.codehaus.mojo</groupId>
                 <artifactId>exec-maven-plugin</artifactId>
                 <version>3.8.0</version>
                 <configuration>
                     <executable>java</executable>
-                    <!-- 130 = Ctrl+C, 143 = SIGTERM: normal kapanış, hata sayılmasın -->
+                    <!-- 130 = Ctrl+C, 143 = SIGTERM: normal shutdown, not an error -->
                     <successCodes>
                         <successCode>0</successCode>
                         <successCode>130</successCode>

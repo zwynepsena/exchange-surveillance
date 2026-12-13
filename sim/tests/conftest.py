@@ -5,7 +5,7 @@ from marketsim import config
 
 @pytest.fixture(scope="session")
 def short_day():
-    """Kısa bir eğitim günü (testler hızlı olsun)."""
+    """A short training day (to keep the tests fast)."""
     return config.sample_day_config(seed=7, day=3, ticks=1200)
 
 

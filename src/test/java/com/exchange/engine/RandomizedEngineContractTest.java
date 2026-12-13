@@ -17,16 +17,16 @@ import java.util.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * Rastgele ama tekrarlanabilir (seed'li) binlerce emir gönderir ve HER adımdan sonra kuralları kontrol eder.
- * Elle yazılan testlerin aklına gelmeyen durumları yakalar.
+ * Sends thousands of random but reproducible (seeded) orders and checks the rules after EVERY step.
+ * Catches cases hand-written tests do not think of.
  *
- * Bir seed'de hata çıkarsa: o seed'i tek başına çalıştır, hatanın olduğu adımı yazdır, küçük bir elle teste çevir.
+ * If a seed fails: run that seed alone, print the failing step, and turn it into a small hand-written test.
  */
 public abstract class RandomizedEngineContractTest {
 
     protected abstract OrderBook newBook();
 
-    /** Her emrin hayat muhasebesi: original = filled + cancelled + (defterde kalan) olmalı. */
+    /** Lifetime ledger of each order: original must equal filled + cancelled + (remaining in the book). */
     private static final class Ledger {
         long original, filled, cancelled;
         OrderType type;
@@ -37,49 +37,49 @@ public abstract class RandomizedEngineContractTest {
 
     @ParameterizedTest(name = "seed={0}")
     @ValueSource(longs = {1, 2, 3, 42, 2027})
-    @DisplayName("Rastgele 5.000 komut: kurallar her adımda korunur")
+    @DisplayName("5,000 random commands: the rules hold at every step")
     void randomCommandsKeepInvariants(long seed) {
         Random rnd = new Random(seed);
         Map<Long, Ledger> ledgers = new HashMap<>();
         List<Long> knownIds = new ArrayList<>();
-        List<long[]> sentOrders = new ArrayList<>();   // {accountId, adım}; clientOrderId = "r" + adım
-        Set<String> acceptedKeys = new HashSet<>();     // kabul edilmiş "hesap|clientOrderId"
+        List<long[]> sentOrders = new ArrayList<>();   // {accountId, step}; clientOrderId = "r" + step
+        Set<String> acceptedKeys = new HashSet<>();     // accepted "account|clientOrderId"
         int[] duplicatesRejected = {0};
 
         OrderBook book = newBook();
         long[] now = {0};
         MatchingEngine engine = new MatchingEngine("BTC-TRY", book, event -> {
             assertEquals("BTC-TRY", event.symbol());
-            assertEquals(now[0], event.timestamp(), "Olay, komutun zamanını taşımalı");
+            assertEquals(now[0], event.timestamp(), "The event must carry the command's time");
             switch (event) {
                 case OrderAccepted a -> {
                     Ledger l = new Ledger();
                     l.original = a.quantity(); l.type = a.type(); l.side = a.side(); l.limitPrice = a.price(); l.accountId = a.accountId();
-                    assertNull(ledgers.put(a.orderId(), l), "Aynı orderId iki kez kabul edildi");
+                    assertNull(ledgers.put(a.orderId(), l), "The same orderId was accepted twice");
                     assertTrue(acceptedKeys.add(a.accountId() + "|" + a.clientOrderId()),
-                            "Aynı (hesap, clientOrderId) iki kez kabul edildi: " + a);
+                            "The same (account, clientOrderId) was accepted twice: " + a);
                 }
                 case TradeExecuted t -> {
-                    assertTrue(t.quantity() > 0, "Sıfır miktarlı işlem");
+                    assertTrue(t.quantity() > 0, "Trade with zero quantity");
                     Ledger maker = ledgers.get(t.makerOrderId());
                     Ledger taker = ledgers.get(t.takerOrderId());
                     assertNotNull(maker); assertNotNull(taker);
-                    assertNotEquals(maker.side, taker.side, "Aynı yöndeki emirler eşleşti");
-                    assertNotEquals(maker.accountId, taker.accountId, "Self-trade gerçekleşti");
-                    assertEquals(maker.limitPrice, t.price(), "İşlem fiyatı maker'ın fiyatı olmalı");
+                    assertNotEquals(maker.side, taker.side, "Orders on the same side matched");
+                    assertNotEquals(maker.accountId, taker.accountId, "A self-trade happened");
+                    assertEquals(maker.limitPrice, t.price(), "The trade price must be the maker's price");
                     if (taker.type == OrderType.LIMIT) {
-                        if (taker.side == Side.BUY) assertTrue(t.price() <= taker.limitPrice, "Alıcı limitinden pahalıya aldı");
-                        else assertTrue(t.price() >= taker.limitPrice, "Satıcı limitinden ucuza sattı");
+                        if (taker.side == Side.BUY) assertTrue(t.price() <= taker.limitPrice, "The buyer paid more than its limit");
+                        else assertTrue(t.price() >= taker.limitPrice, "The seller sold below its limit");
                     }
                     maker.filled += t.quantity();
                     taker.filled += t.quantity();
                 }
                 case OrderCancelled c -> ledgers.get(c.orderId()).cancelled += c.cancelledQuantity();
-                case OrderRested r -> assertEquals(OrderType.LIMIT, ledgers.get(r.orderId()).type, "MARKET emir deftere yazıldı");
+                case OrderRested r -> assertEquals(OrderType.LIMIT, ledgers.get(r.orderId()).type, "A MARKET order rested");
                 case OrderRejected r -> {
                     if (r.reason() == RejectReason.DUPLICATE_CLIENT_ORDER_ID) {
                         assertTrue(acceptedKeys.contains(r.accountId() + "|" + r.clientOrderId()),
-                                "Daha önce kabul edilmemiş id DUPLICATE ile reddedildi: " + r);
+                                "An id never accepted before was rejected as DUPLICATE: " + r);
                         duplicatesRejected[0]++;
                     }
                 }
@@ -91,26 +91,26 @@ public abstract class RandomizedEngineContractTest {
             now[0] = 1_000L * step;
             int dice = rnd.nextInt(100);
             if (dice < 20 && !knownIds.isEmpty()) {
-                // %20 iptal (bazen artık defterde olmayan bir emir için)
+                // 20% cancels (sometimes for an order no longer in the book)
                 engine.cancel(new CancelCommand(now[0], knownIds.get(rnd.nextInt(knownIds.size()))));
             } else if (dice < 30) {
-                // %10 piyasa emri
+                // 10% market orders
                 Side side = rnd.nextBoolean() ? Side.BUY : Side.SELL;
                 long acc = rnd.nextInt(10);
                 sentOrders.add(new long[]{acc, step});
                 knownIds.add(engine.submit(NewOrderCommand.market(now[0], acc, "r" + step, side, 1 + rnd.nextInt(50))));
             } else if (dice < 32) {
-                // %2 geçersiz emir (id'si harcanmaz: sonra aynı id ile gelen geçerli emir kabul edilmeli)
+                // 2% invalid orders (the id is not used up: a later valid order with the same id must be accepted)
                 sentOrders.add(new long[]{1, step});
                 knownIds.add(engine.submit(NewOrderCommand.limit(now[0], 1, "r" + step, Side.BUY, rnd.nextInt(2) - 1, rnd.nextInt(3) - 1)));
             } else if (dice < 37 && !sentOrders.isEmpty()) {
-                // %5 daha önce gönderilmiş (hesap, clientOrderId) ile yeniden gönderim (ör. ağ hatası sonrası)
+                // 5% resends of an earlier (account, clientOrderId) (e.g. after a network error)
                 long[] prev = sentOrders.get(rnd.nextInt(sentOrders.size()));
                 Side side = rnd.nextBoolean() ? Side.BUY : Side.SELL;
                 knownIds.add(engine.submit(NewOrderCommand.limit(now[0], prev[0], "r" + prev[1], side,
                         90 + rnd.nextInt(21), 1 + rnd.nextInt(50))));
             } else {
-                // geri kalanı: 90-110 arası fiyatlarla limit emir
+                // the rest: limit orders priced between 90 and 110
                 Side side = rnd.nextBoolean() ? Side.BUY : Side.SELL;
                 long price = 90 + rnd.nextInt(21);
                 long acc = rnd.nextInt(10);
@@ -121,15 +121,15 @@ public abstract class RandomizedEngineContractTest {
             BookInvariants.check(book);
         }
 
-        assertTrue(duplicatesRejected[0] > 0, "Senaryo tekrar gönderim içermiyor; test boşuna yeşil olur");
+        assertTrue(duplicatesRejected[0] > 0, "The scenario contains no resends; the test would pass for nothing");
 
-        // Miktar korunumu: her emir için original = filled + cancelled + defterde kalan
+        // Quantity conservation: for every order original = filled + cancelled + remaining in the book
         for (var e : ledgers.entrySet()) {
             Order resting = book.get(e.getKey());
             long remaining = resting == null ? 0 : resting.remainingQuantity();
             Ledger l = e.getValue();
             assertEquals(l.original, l.filled + l.cancelled + remaining,
-                    "Miktar korunumu bozuk, orderId=" + e.getKey());
+                    "Quantity conservation broken, orderId=" + e.getKey());
         }
     }
 }

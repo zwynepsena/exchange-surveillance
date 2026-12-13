@@ -6,55 +6,55 @@ import com.exchange.engine.model.Side;
 import java.util.List;
 
 /**
- * Emir defteri: bekleyen LIMIT emirleri tutar. Eşleştirme YAPMAZ, sadece saklar ve sorgulanır.
- * Eşleştirme kararları MatchingEngine'dedir.
+ * Order book: holds resting LIMIT orders. It does NOT match; it only stores orders and answers queries.
+ * Matching decisions live in MatchingEngine.
  *
- * Bu arayüzün iki uygulaması olacak:
- *   1. TreeMapOrderBook : basit, doğruluk referansı (A1)
- *   2. ArrayOrderBook   : hızlı, dizi tabanlı (Bölüm D, opsiyonel)
- * İkisi de aynı testleri geçmek zorunda.
+ * This interface is meant to have two implementations:
+ *   1. TreeMapOrderBook : simple, the correctness reference (A1)
+ *   2. ArrayOrderBook   : fast, array-based (part D, optional)
+ * Both must pass the same tests.
  *
- * Sıralama kuralları:
- *   - BUY  (bid) tarafında en İYİ fiyat = en YÜKSEK fiyat
- *   - SELL (ask) tarafında en İYİ fiyat = en DÜŞÜK fiyat
- *   - Aynı fiyatta önce eklenen önce gelir (FIFO)
+ * Ordering rules:
+ *   - On the BUY (bid) side the BEST price = the HIGHEST price
+ *   - On the SELL (ask) side the BEST price = the LOWEST price
+ *   - At the same price, first in is first out (FIFO)
  */
 public interface OrderBook {
 
-    /** Taraf boşken bestPrice'ın döndürdüğü değer. Geçerli fiyatlar > 0 olduğu için 0 güvenli. */
+    /** What bestPrice returns for an empty side. Valid prices are > 0, so 0 is safe. */
     long NO_PRICE = 0L;
 
-    /** Emri kendi tarafına, kendi fiyat seviyesinin SONUNA ekler. Aynı orderId zaten varsa IllegalStateException. */
+    /** Adds the order to the END of its price level on its side. IllegalStateException if the orderId is already present. */
     void add(Order order);
 
-    /** Verilen taraftaki en iyi fiyat; taraf boşsa NO_PRICE. */
+    /** The best price on the given side; NO_PRICE if the side is empty. */
     long bestPrice(Side side);
 
-    /** En iyi fiyat seviyesindeki İLK emir (silmeden); taraf boşsa null. */
+    /** The FIRST order at the best price level (without removing it); null if the side is empty. */
     Order peekBest(Side side);
 
     /**
-     * En iyi fiyat seviyesindeki ilk emri defterden çıkarır ve döndürür; taraf boşsa null.
-     * O seviye boşalırsa seviye de silinmeli (yoksa bestPrice yanlış döner).
+     * Removes and returns the first order at the best price level; null if the side is empty.
+     * If the level becomes empty it must be removed too (otherwise bestPrice is wrong).
      */
     Order pollBest(Side side);
 
-    /** orderId'li emri defterin neresinde olursa olsun çıkarır; yoksa null. Seviye boşalırsa silinir. */
+    /** Removes the order with this orderId wherever it is in the book; null if absent. An emptied level is removed. */
     Order remove(long orderId);
 
-    /** orderId'li emir (silmeden); yoksa null. */
+    /** The order with this orderId (without removing it); null if absent. */
     Order get(long orderId);
 
-    /** Bir fiyat seviyesindeki toplam kalan miktar; seviye yoksa 0. */
+    /** Total remaining quantity at a price level; 0 if there is no such level. */
     long quantityAt(Side side, long price);
 
-    /** Bir taraftaki dolu fiyat seviyeleri, EN İYİDEN kötüye sıralı. (Test ve görüntüleme için; hızlı olması gerekmez.) */
+    /** The non-empty price levels on a side, ordered from BEST to worst. (For tests and display; need not be fast.) */
     List<Long> priceLevels(Side side);
 
-    /** Bir fiyat seviyesindeki emirler, FIFO sırasıyla (kopya liste). Seviye yoksa boş liste. */
+    /** The orders at a price level in FIFO order (a copy). Empty list if there is no such level. */
     List<Order> ordersAt(Side side, long price);
 
-    /** Defterdeki toplam emir sayısı (iki taraf). */
+    /** Total number of orders in the book (both sides). */
     int orderCount();
 
     default boolean isEmpty(Side side) {

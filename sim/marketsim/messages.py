@@ -1,9 +1,9 @@
 """
-"orders" komutları ve "engine-events" olayları: Java'daki JsonCodec ile birebir aynı JSON.
+"orders" commands and "engine-events" events: exactly the same JSON as the Java JsonCodec.
 
-Komutlar ve olaylar düz dict olarak taşınır; anahtar sırası Java'nın yazdığı sırayla aynıdır.
-Fiyat ve miktar HER ZAMAN Python int'tir (PLAN, Karar 10). NumPy tam sayıları, bool ve float JSON'a
-yazılmadan önce reddedilir: Java tarafı 100.0'ı zaten reddeder, ama hatayı burada, kaynağında yakalamak isteriz.
+Commands and events are plain dicts; key order matches the order Java writes.
+Price and quantity are ALWAYS Python ints (PLAN.md, decision 10). NumPy integers, bools and floats are rejected
+before being written to JSON: the Java side rejects 100.0 anyway, but we want to catch the mistake here, at its source.
 """
 from __future__ import annotations
 
@@ -32,10 +32,10 @@ def cancel(symbol: str, ts: int, order_id: int) -> dict:
 
 
 def check_ints(msg: dict) -> None:
-    """Tam sayı alanlarının gerçekten (bool olmayan) Python int olduğunu doğrular."""
+    """Checks that the integer fields really are (non-bool) Python ints."""
     for f in _INT_FIELDS:
         if f in msg and type(msg[f]) is not int:
-            raise TypeError(f"{f} alanı Python int olmalı, {type(msg[f]).__name__} geldi: {msg!r}")
+            raise TypeError(f"field {f} must be a Python int, got {type(msg[f]).__name__}: {msg!r}")
 
 
 def encode(msg: dict) -> str:

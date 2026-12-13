@@ -21,8 +21,8 @@ def test_all_days_satisfy_ratio_and_split_rules(tmp_path):
         rings = [len(t["accounts"]) for t in cfg["traders"] if t["kind"] == "wash"]
         if cfg["split"] == "test":
             continue
-        assert set(variants) == {"seen"}, f"gün {day}: görülmemiş varyant eğitim/doğrulamada"
-        assert max(levels) == 1, f"gün {day}: layering yalnızca test günlerinde"
+        assert set(variants) == {"seen"}, f"day {day}: unseen variant in train/val"
+        assert max(levels) == 1, f"day {day}: layering only on test days"
         assert max(rings) <= 3
 
 

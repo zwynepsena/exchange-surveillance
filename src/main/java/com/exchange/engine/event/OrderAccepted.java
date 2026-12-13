@@ -4,8 +4,8 @@ import com.exchange.engine.model.OrderType;
 import com.exchange.engine.model.Side;
 
 /**
- * Emir doğrulamadan geçti ve motora kabul edildi. Her kabul edilen emir için İLK olay budur.
- * Aynı (accountId, clientOrderId) için en fazla BİR OrderAccepted üretilir (PLAN, Karar 13).
+ * The order passed validation and was accepted. This is the FIRST event for every accepted order.
+ * At most ONE OrderAccepted is produced for a given (accountId, clientOrderId) (PLAN.md, decision 13).
  */
 public record OrderAccepted(String symbol, long timestamp,
                             long orderId, long accountId, String clientOrderId,

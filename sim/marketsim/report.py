@@ -1,8 +1,8 @@
 """
-Gün raporu ve kabul kontrolleri (SIMULATION.md §7).
+Day report and acceptance checks (SIMULATION.md §7).
 
-Özellikler YALNIZCA engine-events'ten hesaplanır (Karar 5). Etiketler (hesap türü, manipülatör mü) yalnızca
-hedef değişkeni ve gruplamayı vermek için okunur.
+Features are computed ONLY from engine-events (decision 5). Labels (account type, manipulator or not) are read only
+to provide the target variable and the grouping.
 """
 from __future__ import annotations
 
@@ -12,14 +12,14 @@ import numpy as np
 
 FEATURES = ("cancel_ratio", "mean_order_size", "median_resting_ms", "orders_per_hour")
 AUC_LIMIT = 0.95
-# Resmî kabul (karar): bir split'in BÜTÜN günleri birleştirilerek hesaplanan AUC ≤ AUC_LIMIT.
-# Tek bir günün AUC'si (10-17 manipülatörle gürültülü) yalnızca UYARI'dır.
+# Formal acceptance (decided): the AUC computed over ALL days of a split combined must be ≤ AUC_LIMIT.
+# A single day's AUC (noisy with 10-17 manipulators) is only a WARNING.
 
 
-# ---------------------------------------------------------------------- olaylardan hesap özellikleri
+# ---------------------------------------------------------------------- account features from events
 
 def account_features(events: list[dict], day_end_ms: int) -> dict[int, dict]:
-    """Hesap başına tekil özellikler; yalnızca olaylardan. Emir vermemiş hesaplar sonuçta yer almaz."""
+    """Single features per account, from events only. Accounts that sent no orders are not in the result."""
     account_of: dict[int, int] = {}
     sizes: dict[int, list[int]] = defaultdict(list)
     cancels: Counter[int] = Counter()
@@ -52,7 +52,7 @@ def account_features(events: list[dict], day_end_ms: int) -> dict[int, dict]:
             cancels[account_of[e["orderId"]]] += 1
             if e["orderId"] in rested_at:
                 close(e["orderId"], e["timestamp"])
-    for oid in list(rested_at):              # gün sonunda hâlâ defterde
+    for oid in list(rested_at):              # still in the book at the end of the day
         close(oid, day_end_ms)
 
     hours = max(1e-9, (day_end_ms - (first_ts or day_end_ms)) / 3_600_000)
@@ -70,7 +70,7 @@ def account_features(events: list[dict], day_end_ms: int) -> dict[int, dict]:
 
 
 def auc(positive: list[float], negative: list[float]) -> float:
-    """Mann-Whitney AUC; eşitlikler ortalama sıra ile. Yön bağımsız DEĞİL (bkz. separability)."""
+    """Mann-Whitney AUC; ties get the average rank. NOT direction-free (see separability)."""
     if not positive or not negative:
         return float("nan")
     values = np.asarray(list(positive) + list(negative), dtype=float)
@@ -89,7 +89,7 @@ def auc(positive: list[float], negative: list[float]) -> float:
 
 
 def pooled_separability(samples: list[tuple[dict[int, dict], set[int]]]) -> dict[str, float]:
-    """Birden çok günün (özellikler, manipülatörler) çiftlerini birleştirip tekil özellik AUC'si."""
+    """Single-feature AUC over the (features, manipulators) pairs of several days combined."""
     merged, manip = {}, set()
     for i, (feats, m) in enumerate(samples):
         for acc, f in feats.items():
@@ -99,7 +99,7 @@ def pooled_separability(samples: list[tuple[dict[int, dict], set[int]]]) -> dict
 
 
 def separability(features: dict, manipulators: set) -> dict[str, float]:
-    """Her özellik için max(AUC, 1 − AUC): manipülatörü normalden tek başına ne kadar ayırıyor?"""
+    """max(AUC, 1 − AUC) per feature: how well does it alone separate manipulators from normal accounts?"""
     out = {}
     for f in FEATURES:
         pos = [v[f] for a, v in features.items() if a in manipulators]
@@ -109,10 +109,10 @@ def separability(features: dict, manipulators: set) -> dict[str, float]:
     return out
 
 
-# ---------------------------------------------------------------------- etiket bütünlüğü
+# ---------------------------------------------------------------------- label integrity
 
 def label_integrity(events: list[dict], order_labels: list[dict]) -> list[str]:
-    """Her etiketli emir için motorda TAM OLARAK bir OrderAccepted ya da OrderRejected olmalı (Karar 13)."""
+    """Every labelled order must have EXACTLY one OrderAccepted or OrderRejected from the engine (decision 13)."""
     results: Counter[tuple] = Counter()
     for e in events:
         if e["type"] in ("OrderAccepted", "OrderRejected"):
@@ -123,13 +123,13 @@ def label_integrity(events: list[dict], order_labels: list[dict]) -> list[str]:
         key = (row["symbol"], row["account_id"], row["client_order_id"])
         labelled.add(key)
         if results[key] != 1:
-            problems.append(f"{key}: {results[key]} sonuç")
+            problems.append(f"{key}: {results[key]} results")
     for key in results.keys() - labelled:
-        problems.append(f"{key}: etiketi yok")
+        problems.append(f"{key}: no label")
     return problems
 
 
-# ---------------------------------------------------------------------- gün raporu
+# ---------------------------------------------------------------------- day report
 
 def day_report(result) -> dict:
     cfg = result.config
@@ -149,7 +149,7 @@ def day_report(result) -> dict:
         by_kind_cancels[kind_of[acc]] += round(f["cancel_ratio"] * f["orders"])
 
     spreads = [s for s in result.spreads if s is not None]
-    # Son işlem fiyatı referansı ne kadar takip ediyor: tick sonunda |son işlem − referans|
+    # How closely the last trade price tracks the reference: |last trade − reference| at the end of each tick
     gaps = []
     last = None
     trades_by_tick = {}

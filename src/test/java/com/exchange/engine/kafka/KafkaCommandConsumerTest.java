@@ -30,8 +30,8 @@ import static com.exchange.engine.model.Side.SELL;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * Komut döngüsünün davranışı, sahte (mock) Kafka ile. Docker gerekmez.
- * Gerçek Kafka ile uçtan uca test: KafkaPipelineIT (mvn verify).
+ * Behaviour of the command loop, with mock Kafka. No Docker needed.
+ * End-to-end test with real Kafka: KafkaPipelineIT (mvn verify).
  */
 class KafkaCommandConsumerTest {
 
@@ -44,12 +44,12 @@ class KafkaCommandConsumerTest {
     BrokerLikeMockConsumer consumer;
     MockProducer<String, String> producer;
     KafkaCommandConsumer loop;
-    final long[] nextOffset = new long[2];   // partition başına sıradaki offset
+    final long[] nextOffset = new long[2];   // next offset per partition
     Predicate<String> symbolFilter = symbol -> true;
 
     /**
-     * MockConsumer, assign() çağrılınca commit edilmiş offset'leri SİLER. Gerçek Kafka'da commit'ler broker'da,
-     * group.id'ye bağlı saklanır ve yeniden atamada kaybolmaz. Yeniden başlatmayı doğru taklit etmek için koruyoruz.
+     * MockConsumer DELETES committed offsets when assign() is called. In real Kafka commits are stored on the broker
+     * per group.id and survive reassignment. We keep them so restarts are simulated correctly.
      */
     static final class BrokerLikeMockConsumer extends MockConsumer<String, String> {
         BrokerLikeMockConsumer() {
@@ -68,19 +68,19 @@ class KafkaCommandConsumerTest {
     @BeforeEach
     void setUp() {
         consumer = new BrokerLikeMockConsumer();
-        // İki partition: çoğu test yalnızca 0'ı kullanır; çok partition'lı replay testleri ikisini de
+        // Two partitions: most tests use only 0; the multi-partition replay tests use both
         consumer.updatePartitions(Topics.ORDERS, List.of(
                 new PartitionInfo(Topics.ORDERS, 0, null, null, null),
                 new PartitionInfo(Topics.ORDERS, 1, null, null, null)));
         consumer.updateBeginningOffsets(Map.of(ORDERS_0, 0L, ORDERS_1, 0L));
 
-        // autoComplete=false: gönderimler biz "tamamlanana" kadar beklemede kalır; flush() hepsini tamamlar
+        // autoComplete=false: sends stay pending until we "complete" them; flush() completes them all
         producer = new MockProducer<>(false, null, new StringSerializer(), new StringSerializer());
 
         startEngine();
     }
 
-    /** Boş defterlerle açılış (prepare). "Yeniden başlatma"yı taklit etmek için tekrar çağrılabilir. */
+    /** Start-up with empty books (prepare). Can be called again to simulate a "restart". */
     void startEngine() {
         KafkaEventPublisher publisher = new KafkaEventPublisher(producer, codec, Topics.ENGINE_EVENTS);
         loop = new KafkaCommandConsumer(consumer, publisher, codec, symbolFilter);
@@ -121,7 +121,7 @@ class KafkaCommandConsumerTest {
     }
 
     @Test
-    @DisplayName("Komutlar motora gider, olaylar engine-events'e key=sembol ile yazılır")
+    @DisplayName("Commands go to the engine, events are written to engine-events with key=symbol")
     void commandsBecomeEvents() {
         send(SYM, NewOrderCommand.limit(1_000, 1, "o1", SELL, 100, 10));
         send(SYM, NewOrderCommand.limit(2_000, 2, "o2", BUY, 100, 4));
@@ -135,23 +135,23 @@ class KafkaCommandConsumerTest {
     }
 
     @Test
-    @DisplayName("KRİTİK: offset, olaylar Kafka'ya yazıldıktan (flush) SONRA commit edilir")
+    @DisplayName("CRITICAL: the offset is committed AFTER the events are written to Kafka (flush)")
     void commitsOnlyAfterFlush() {
         send(SYM, NewOrderCommand.limit(1, 1, "o3", SELL, 100, 10));
 
         loop.pollOnce(Duration.ZERO);
 
-        assertFalse(producer.completeNext(), "flush() bütün gönderimleri tamamlamış olmalıydı");
-        assertEquals(1, committedOffset(), "Bir sonraki okunacak offset (1) commit edilmeli");
+        assertFalse(producer.completeNext(), "flush() should have completed every send");
+        assertEquals(1, committedOffset(), "The next offset to read (1) must be committed");
     }
 
     @Test
-    @DisplayName("Olay yazılamazsa offset commit EDİLMEZ (komut yeniden işlenecek)")
+    @DisplayName("If an event cannot be written, the offset is NOT committed (the command will be reprocessed)")
     void sendFailureBlocksCommit() {
         producer = new MockProducer<>(false, null, new StringSerializer(), new StringSerializer()) {
             @Override
             public synchronized void flush() {
-                while (errorNext(new RuntimeException("broker yok"))) { }
+                while (errorNext(new RuntimeException("no broker"))) { }
             }
         };
         KafkaEventPublisher publisher = new KafkaEventPublisher(producer, codec, Topics.ENGINE_EVENTS);
@@ -163,21 +163,21 @@ class KafkaCommandConsumerTest {
     }
 
     @Test
-    @DisplayName("Bozuk mesaj atlanır, döngü durmaz, sonraki komutlar işlenir")
+    @DisplayName("A malformed message is skipped, the loop keeps going, later commands are processed")
     void malformedMessageIsSkipped() {
         sendRaw("{\"v\":1,\"type\":\"NewOrder\",\"price\":100.5}");
-        sendRaw("bozuk json");
+        sendRaw("broken json");
         send(SYM, new CancelCommand(1, 999));
 
         assertEquals(1, loop.pollOnce(Duration.ZERO));
 
         assertEquals(2, loop.skippedCount());
         assertEquals(List.of("CancelRejected"), eventTypes());
-        assertEquals(3, committedOffset(), "Atlanan mesajlar da geçilmiş sayılır");
+        assertEquals(3, committedOffset(), "Skipped messages also count as passed");
     }
 
     @Test
-    @DisplayName("Sembol filtresi dışındaki komut atlanır, offset'i yine de geçilir")
+    @DisplayName("A command outside the symbol filter is skipped, but its offset is still passed")
     void filteredSymbolIsSkipped() {
         symbolFilter = SYM::equals;
         startEngine();
@@ -187,19 +187,19 @@ class KafkaCommandConsumerTest {
 
         assertEquals(1, loop.skippedCount());
         assertTrue(producer.history().isEmpty());
-        assertNull(loop.engine(SYM2), "Filtre dışı sembol için motor oluşturulmamalı");
+        assertNull(loop.engine(SYM2), "No engine may be created for a filtered-out symbol");
         assertEquals(1, committedOffset());
     }
 
-    // ------------------------------------------------------------------ B2: çok sembol
+    // ------------------------------------------------------------------ B2: multiple symbols
 
     @Test
-    @DisplayName("İki sembol araya karışık gelse de defterleri, id'leri ve clientOrderId kümeleri ayrıdır")
+    @DisplayName("Two interleaved symbols keep separate books, ids and clientOrderId sets")
     void symbolsHaveSeparateEngines() {
-        send(SYM, NewOrderCommand.limit(1, 1, "x", SELL, 100, 10));    // BTC: orderId 1, deftere
-        send(SYM2, NewOrderCommand.limit(2, 2, "y", BUY, 100, 10));    // ETH: karşısı boş, eşleşMEmeli
-        send(SYM2, NewOrderCommand.limit(3, 1, "x", SELL, 200, 5));    // ETH: aynı hesap+cid başka sembolde
-        send(SYM, new CancelCommand(4, 2));                            // BTC'de orderId 2 yok
+        send(SYM, NewOrderCommand.limit(1, 1, "x", SELL, 100, 10));    // BTC: orderId 1, rests
+        send(SYM2, NewOrderCommand.limit(2, 2, "y", BUY, 100, 10));    // ETH: opposite side empty, must NOT match
+        send(SYM2, NewOrderCommand.limit(3, 1, "x", SELL, 200, 5));    // ETH: same account+cid on another symbol
+        send(SYM, new CancelCommand(4, 2));                            // no orderId 2 on BTC
 
         assertEquals(4, loop.pollOnce(Duration.ZERO));
 
@@ -210,21 +210,21 @@ class KafkaCommandConsumerTest {
                         "OrderAccepted", "OrderRested",
                         "OrderAccepted", "OrderRested",
                         "CancelRejected"),
-                eventTypes(), "Hiç trade olmamalı; kopya reddi de olmamalı (cid kümesi sembol başına)");
+                eventTypes(), "No trades and no duplicate rejection (the cid set is per symbol)");
         assertTrue(producer.history().get(2).value().contains("\"orderId\":1,"),
-                "ETH motorunun id sayacı BTC'den bağımsız 1'den başlamalı");
+                "The ETH engine's id counter must start at 1, independent of BTC");
         assertEquals(List.of(SYM, SYM, SYM2, SYM2, SYM2, SYM2, SYM),
                 producer.history().stream().map(ProducerRecord::key).toList());
     }
 
     @Test
-    @DisplayName("Yeniden başlatmada her sembolün defteri kendi komutlarıyla kurulur")
+    @DisplayName("On restart every symbol's book is rebuilt from its own commands")
     void restartRebuildsEverySymbol() {
         send(SYM, NewOrderCommand.limit(1, 1, "a", SELL, 100, 10));    // 0
         send(SYM2, NewOrderCommand.limit(2, 2, "b", SELL, 50, 3));     // 1
-        send(SYM2, NewOrderCommand.limit(3, 3, "c", BUY, 50, 1));      // 2: ETH'de 1 eşleşir, 2 kalır
-        send(SYM2, new CancelCommand(4, 1));                           // 3: YENİ, ETH orderId 1
-        send(SYM, new CancelCommand(5, 1));                            // 4: YENİ, BTC orderId 1
+        send(SYM2, NewOrderCommand.limit(3, 3, "c", BUY, 50, 1));      // 2: 1 matches on ETH, 2 remain
+        send(SYM2, new CancelCommand(4, 1));                           // 3: NEW, ETH orderId 1
+        send(SYM, new CancelCommand(5, 1));                            // 4: NEW, BTC orderId 1
         restartAfterCommitted(3);
 
         loop.pollOnce(Duration.ZERO);
@@ -236,7 +236,7 @@ class KafkaCommandConsumerTest {
     }
 
     @Test
-    @DisplayName("Üretim döngüsü (EngineApp) filtresizdir: her sembolü işler, sabit group'u kullanır")
+    @DisplayName("The production loop (EngineApp) has no filter: it handles every symbol and uses the fixed group")
     void engineAppLoopHandlesEverySymbol() {
         loop = EngineApp.newLoop(consumer, producer);
         loop.prepare();
@@ -246,29 +246,29 @@ class KafkaCommandConsumerTest {
 
         assertEquals(3, loop.pollOnce(Duration.ZERO));
 
-        assertEquals(0, loop.skippedCount(), "Hiçbir sembol atlanıp commit edilmemeli");
+        assertEquals(0, loop.skippedCount(), "No symbol may be skipped and committed");
         assertEquals(3, loop.symbolCount());
         assertEquals("matching-engine", EngineApp.consumerProps("x:1").get("group.id"));
     }
 
     @Test
-    @DisplayName("KRİTİK: aynı sembol ikinci bir partition'da görünürse döngü commit etmeden durur")
+    @DisplayName("CRITICAL: if the same symbol shows up on a second partition, the loop stops without committing")
     void symbolOnSecondPartitionStops() {
         sendTo(0, SYM, NewOrderCommand.limit(1, 1, "a", SELL, 100, 10));
         loop.pollOnce(Duration.ZERO);
         assertEquals(1, committedOffset(ORDERS_0));
 
-        sendTo(1, SYM2, NewOrderCommand.limit(2, 2, "b", SELL, 100, 10));   // başka sembol, p1: sorun yok
-        sendTo(1, SYM, NewOrderCommand.limit(3, 3, "c", BUY, 100, 10));     // BTC ama p1: yanlış key
+        sendTo(1, SYM2, NewOrderCommand.limit(2, 2, "b", SELL, 100, 10));   // another symbol, p1: fine
+        sendTo(1, SYM, NewOrderCommand.limit(3, 3, "c", BUY, 100, 10));     // BTC but p1: wrong key
 
         IllegalStateException e = assertThrows(IllegalStateException.class, () -> loop.pollOnce(Duration.ZERO));
         assertTrue(e.getMessage().contains(SYM), e.getMessage());
-        assertEquals(-1, committedOffset(ORDERS_1), "Hatalı tur commit edilmemeli");
-        assertEquals(1, loop.engine(SYM).book().orderCount(), "Yanlış partition'daki komut motora verilmemeli");
+        assertEquals(-1, committedOffset(ORDERS_1), "The failed round must not be committed");
+        assertEquals(1, loop.engine(SYM).book().orderCount(), "The command on the wrong partition must not reach the engine");
     }
 
     @Test
-    @DisplayName("Partition kontrolü replay sırasında da çalışır")
+    @DisplayName("The partition check also works during replay")
     void symbolOnSecondPartitionStopsDuringReplay() {
         sendTo(0, SYM, NewOrderCommand.limit(1, 1, "a", SELL, 100, 10));
         sendTo(1, SYM, NewOrderCommand.limit(2, 2, "b", BUY, 100, 10));
@@ -279,85 +279,85 @@ class KafkaCommandConsumerTest {
         assertTrue(producer.history().isEmpty());
     }
 
-    // ------------------------------------------------------------------ B2: çok partition'lı replay
+    // ------------------------------------------------------------------ B2: multi-partition replay
 
     @Test
-    @DisplayName("KRİTİK: susturma partition başına: p0 replay'i bitince yayınlar, p1 hâlâ replay'de susar")
+    @DisplayName("CRITICAL: muting is per partition: p0 publishes once its replay ends, p1 stays muted while still replaying")
     void replayMutingIsPerPartition() {
-        // p0 = BTC, p1 = ETH. Önceki çalışma p0'ı 1'e, p1'i 3'e kadar commit etmiş.
+        // p0 = BTC, p1 = ETH. The previous run committed p0 up to 1 and p1 up to 3.
         sendTo(0, SYM, NewOrderCommand.limit(1, 1, "a", SELL, 100, 10));    // p0@0 replay
-        sendTo(0, SYM, NewOrderCommand.limit(2, 2, "b", BUY, 100, 4));      // p0@1 YENİ: trade
+        sendTo(0, SYM, NewOrderCommand.limit(2, 2, "b", BUY, 100, 4));      // p0@1 NEW: trade
         sendTo(1, SYM2, NewOrderCommand.limit(3, 3, "c", SELL, 50, 5));     // p1@0 replay
-        sendTo(1, SYM2, NewOrderCommand.limit(4, 4, "d", BUY, 50, 2));      // p1@1 replay (trade susmalı)
+        sendTo(1, SYM2, NewOrderCommand.limit(4, 4, "d", BUY, 50, 2));      // p1@1 replay (the trade must be muted)
         consumer.commitSync(Map.of(ORDERS_0, new OffsetAndMetadata(1), ORDERS_1, new OffsetAndMetadata(3)));
         startEngine();
 
         loop.pollOnce(Duration.ZERO);
 
-        // Global bir "replay sürüyor" bayrağı olsaydı p0@1 de susardı; tek offset'e bakılsaydı p1@1 yayınlanırdı
+        // With a global "replaying" flag p0@1 would also be muted; with a single offset p1@1 would be published
         assertEquals(List.of("OrderAccepted", "TradeExecuted"), eventTypes());
         assertTrue(producer.history().stream().allMatch(r -> r.key().equals(SYM)));
-        assertEquals(2, committedOffset(ORDERS_0), "Replay'i biten p0 commit edilir");
-        assertEquals(3, committedOffset(ORDERS_1), "Replay'i süren p1'in commit'i geriye (2'ye) gitmemeli");
+        assertEquals(2, committedOffset(ORDERS_0), "p0, whose replay is finished, is committed");
+        assertEquals(3, committedOffset(ORDERS_1), "The commit of p1, still replaying, must not move back (to 2)");
         assertTrue(loop.isReplaying());
 
         sendTo(1, SYM2, NewOrderCommand.limit(5, 5, "e", BUY, 50, 1));      // p1@2 replay
-        sendTo(1, SYM2, NewOrderCommand.limit(6, 6, "f", BUY, 50, 9));      // p1@3 YENİ: kalan 2 ile eşleşir
+        sendTo(1, SYM2, NewOrderCommand.limit(6, 6, "f", BUY, 50, 9));      // p1@3 NEW: matches the remaining 2
         loop.pollOnce(Duration.ZERO);
 
         assertEquals(List.of("OrderAccepted", "TradeExecuted", "OrderAccepted", "TradeExecuted", "OrderRested"),
                 eventTypes());
         assertTrue(producer.history().get(3).value().contains("\"quantity\":2"),
-                "p1 defteri replay ile doğru kurulmuş olmalı (5 - 2 - 1 = 2 kalan)");
+                "p1's book must be rebuilt correctly by replay (5 - 2 - 1 = 2 remaining)");
         assertEquals(4, committedOffset(ORDERS_1));
         assertFalse(loop.isReplaying());
         assertEquals(4, loop.replayedCount());
     }
 
-    // ------------------------------------------------------------------ K3: yeniden başlatma = baştan replay
+    // ------------------------------------------------------------------ K3: restart = replay from the beginning
 
-    /** Önceki çalışmanın bu offset'e kadar commit ettiğini taklit eder ve motoru boş defterle yeniden açar. */
+    /** Simulates a previous run that committed up to this offset and restarts the engine with an empty book. */
     void restartAfterCommitted(long offset) {
         consumer.commitSync(Map.of(ORDERS_0, new OffsetAndMetadata(offset)));
         startEngine();
     }
 
     @Test
-    @DisplayName("KRİTİK: yeniden başlayınca defter birebir kurulur, eski olaylar tekrar YAYINLANMAZ")
+    @DisplayName("CRITICAL: after a restart the book is rebuilt exactly and old events are NOT PUBLISHED again")
     void restartRebuildsBookWithoutRepublishing() {
-        long sell = 1;   // motorun vereceği ilk orderId
-        send(SYM, NewOrderCommand.limit(1_000, 1, "o6", SELL, 100, 10));   // offset 0: deftere yazılır
-        send(SYM, NewOrderCommand.limit(2_000, 2, "o7", BUY, 100, 4));     // offset 1: 4 adet eşleşir, satışta 6 kalır
-        send(SYM, new CancelCommand(3_000, sell));                     // offset 2: YENİ komut
+        long sell = 1;   // the first orderId the engine will assign
+        send(SYM, NewOrderCommand.limit(1_000, 1, "o6", SELL, 100, 10));   // offset 0: rests
+        send(SYM, NewOrderCommand.limit(2_000, 2, "o7", BUY, 100, 4));     // offset 1: 4 match, 6 remain on the sell
+        send(SYM, new CancelCommand(3_000, sell));                     // offset 2: NEW command
         restartAfterCommitted(2);
 
         assertEquals(3, loop.pollOnce(Duration.ZERO));
 
-        assertEquals(List.of("OrderCancelled"), eventTypes(), "Yalnızca offset 2'nin olayı yayınlanmalı");
+        assertEquals(List.of("OrderCancelled"), eventTypes(), "Only the event of offset 2 may be published");
         assertTrue(producer.history().get(0).value().contains("\"cancelledQuantity\":6"),
-                "Kalan 6: defter replay ile doğru kurulmuş demektir (boş defter olsaydı CancelRejected çıkardı)");
+                "Remaining 6: the book was rebuilt correctly by replay (an empty book would give CancelRejected)");
         assertEquals(2, loop.replayedCount());
         assertEquals(3, committedOffset());
         assertEquals(0, engine().book().orderCount());
     }
 
     @Test
-    @DisplayName("Replay sürerken offset commit edilmez (geriye gitmez); hedef geçilince yayın ve commit devam eder")
+    @DisplayName("No offset is committed during replay (it never moves back); past the target, publishing and commits resume")
     void noCommitDuringReplay() {
         send(SYM, NewOrderCommand.limit(1, 1, "o8", SELL, 101, 1));   // 0
         send(SYM, NewOrderCommand.limit(2, 1, "o9", SELL, 102, 1));   // 1
         send(SYM, NewOrderCommand.limit(3, 1, "o10", SELL, 103, 1));   // 2
         restartAfterCommitted(5);
 
-        loop.pollOnce(Duration.ZERO);   // yalnızca 0-2 geldi: hepsi replay
+        loop.pollOnce(Duration.ZERO);   // only 0-2 arrived: all replay
 
         assertTrue(producer.history().isEmpty());
-        assertEquals(5, committedOffset(), "Replay ortasında commit edilen offset geriye gitmemeli");
+        assertEquals(5, committedOffset(), "The committed offset must not move back in the middle of a replay");
         assertTrue(loop.isReplaying());
 
         send(SYM, NewOrderCommand.limit(4, 1, "o11", SELL, 104, 1));   // 3: replay
         send(SYM, NewOrderCommand.limit(5, 1, "o12", SELL, 105, 1));   // 4: replay
-        send(SYM, NewOrderCommand.limit(6, 2, "o13", BUY, 101, 1));    // 5: YENİ, 101'deki satışla eşleşir
+        send(SYM, NewOrderCommand.limit(6, 2, "o13", BUY, 101, 1));    // 5: NEW, matches the sell at 101
         loop.pollOnce(Duration.ZERO);
 
         assertEquals(List.of("OrderAccepted", "TradeExecuted"), eventTypes());
@@ -368,11 +368,11 @@ class KafkaCommandConsumerTest {
     }
 
     @Test
-    @DisplayName("Replay sırasındaki bozuk mesaj da atlanır; replay determinizmi bozulmaz")
+    @DisplayName("A malformed message during replay is skipped too; replay stays deterministic")
     void malformedMessageDuringReplay() {
         send(SYM, NewOrderCommand.limit(1, 1, "o14", SELL, 100, 10));   // 0
-        sendRaw("bozuk json");                                   // 1
-        send(SYM, NewOrderCommand.limit(2, 2, "o15", BUY, 100, 10));    // 2: YENİ, orderId 2 olmalı
+        sendRaw("broken json");                                   // 1
+        send(SYM, NewOrderCommand.limit(2, 2, "o15", BUY, 100, 10));    // 2: NEW, must get orderId 2
         restartAfterCommitted(2);
 
         loop.pollOnce(Duration.ZERO);
@@ -380,15 +380,15 @@ class KafkaCommandConsumerTest {
         assertEquals(1, loop.skippedCount());
         assertEquals(List.of("OrderAccepted", "TradeExecuted"), eventTypes());
         assertTrue(producer.history().get(0).value().contains("\"orderId\":2,"),
-                "Replay'de de aynı orderId'ler verilmeli (bozuk mesaj id tüketmez)");
+                "Replay must assign the same orderIds (a malformed message uses no id)");
     }
 
     @Test
-    @DisplayName("KRİTİK: yeniden başlatmadan sonra gelen kopya hâlâ reddedilir (görülmüş id'ler replay ile kurulur)")
+    @DisplayName("CRITICAL: a duplicate arriving after a restart is still rejected (seen ids are rebuilt by replay)")
     void duplicateAfterRestartStillRejected() {
-        send(SYM, NewOrderCommand.limit(1, 1, "sim-7", SELL, 100, 10));   // 0: önceki çalışmada kabul edildi
-        send(SYM, NewOrderCommand.limit(2, 2, "sim-8", BUY, 100, 10));    // 1: tamamen eşleşti, defter boşaldı
-        send(SYM, NewOrderCommand.limit(3, 1, "sim-7", SELL, 100, 10));   // 2: YENİ, ilk emrin kopyası
+        send(SYM, NewOrderCommand.limit(1, 1, "sim-7", SELL, 100, 10));   // 0: accepted in the previous run
+        send(SYM, NewOrderCommand.limit(2, 2, "sim-8", BUY, 100, 10));    // 1: fully matched, the book emptied
+        send(SYM, NewOrderCommand.limit(3, 1, "sim-7", SELL, 100, 10));   // 2: NEW, a duplicate of the first order
         restartAfterCommitted(2);
 
         loop.pollOnce(Duration.ZERO);

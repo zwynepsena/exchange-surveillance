@@ -12,18 +12,18 @@ import java.util.Map;
 import java.util.TreeMap;
 
 /**
- * Basit ve doğru referans defter. HIZ DEĞİL DOĞRULUK için var.
- * İleride yazacağın ArrayOrderBook'un doğru çalışıp çalışmadığını bununla karşılaştıracaksın.
+ * Simple, correct reference book. It exists for CORRECTNESS, NOT SPEED.
+ * A future ArrayOrderBook is checked against it.
  *
- * Veri yapısı (planda Karar 3):
- *   bids : fiyat -> o fiyattaki emirler (FIFO kuyruk). Büyükten küçüğe sıralı, firstKey() = en yüksek alış.
- *   asks : fiyat -> o fiyattaki emirler (FIFO kuyruk). Küçükten büyüğe sıralı, firstKey() = en düşük satış.
- *   ordersById : orderId -> emir. remove() ve get() için; yoksa iptal etmek için tüm defteri taraman gerekirdi.
+ * Data structure (decision 3 in the plan):
+ *   bids : price -> orders at that price (FIFO queue). Sorted high to low, firstKey() = highest bid.
+ *   asks : price -> orders at that price (FIFO queue). Sorted low to high, firstKey() = lowest ask.
+ *   ordersById : orderId -> order. For remove() and get(); without it a cancel would have to scan the whole book.
  *
- * Bu üç yapı HER ZAMAN birbiriyle tutarlı olmalı: bir emri birinden çıkarıp diğerinden çıkarmayı unutmak en sık hata.
+ * These three structures must ALWAYS agree: removing an order from one and forgetting the other is the most common bug.
  *
- * Testler: OrderBookContractTest (TreeMapOrderBookTest üzerinden çalışır).
- *   Çalıştırmak için: mvn test -Dtest=TreeMapOrderBookTest
+ * Tests: OrderBookContractTest (run through TreeMapOrderBookTest).
+ *   To run: mvn test -Dtest=TreeMapOrderBookTest
  */
 public final class TreeMapOrderBook implements OrderBook {
 
@@ -31,7 +31,7 @@ public final class TreeMapOrderBook implements OrderBook {
     private final TreeMap<Long, ArrayDeque<Order>> asks = new TreeMap<>();
     private final HashMap<Long, Order> ordersById = new HashMap<>();
 
-    /** Taraf için doğru map'i döndürür. Bunu kullanırsan her metodu BUY/SELL için iki kez yazmazsın. */
+    /** Returns the map for a side, so no method has to be written twice for BUY and SELL. */
     private TreeMap<Long, ArrayDeque<Order>> sideMap(Side side) {
         return side == Side.BUY ? bids : asks;
     }
@@ -39,7 +39,7 @@ public final class TreeMapOrderBook implements OrderBook {
     @Override
     public void add(Order order) {
         if (ordersById.containsKey(order.orderId())) {
-            throw new IllegalStateException("Emir zaten defterde: orderId=" + order.orderId());
+            throw new IllegalStateException("Order already in the book: orderId=" + order.orderId());
         }
         sideMap(order.side())
                 .computeIfAbsent(order.price(), p -> new ArrayDeque<>())
@@ -81,7 +81,7 @@ public final class TreeMapOrderBook implements OrderBook {
         if (order == null) {
             return null;
         }
-        // Not: ArrayDeque.remove(obj) O(n). Referans sürüm için sorun değil; ArrayOrderBook'ta bunu O(1) yapacağız.
+        // Note: ArrayDeque.remove(obj) is O(n). Fine for the reference version; ArrayOrderBook would make this O(1).
         TreeMap<Long, ArrayDeque<Order>> map = sideMap(order.side());
         ArrayDeque<Order> queue = map.get(order.price());
         queue.remove(order);

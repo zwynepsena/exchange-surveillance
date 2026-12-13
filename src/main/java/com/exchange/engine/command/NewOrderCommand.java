@@ -6,15 +6,16 @@ import com.exchange.engine.model.Side;
 import java.util.Objects;
 
 /**
- * Dışarıdan gelen "yeni emir" isteği. Motor buna orderId ve sequence atar.
- * MARKET emirlerde price görmezden gelinir (0 verilebilir).
+ * A "new order" request from outside. The engine assigns it an orderId and a sequence.
+ * For MARKET orders the price is ignored (0 may be passed).
  *
- * timestamp: komutun zamanı (epoch milisaniye), DIŞARIDAN gelir. Motor System.currentTimeMillis() okumaz,
- * yoksa replay farklı sonuç üretir. Aynı fiyatta öncelik timestamp'e değil motorun verdiği sequence'e göredir.
+ * timestamp: the command's time (epoch milliseconds), supplied from OUTSIDE. The engine never calls
+ * System.currentTimeMillis(); otherwise a replay would produce different results. Priority at the same price
+ * follows the sequence the engine assigns, not the timestamp.
  *
- * clientOrderId: emri gönderenin verdiği kimlik (PLAN, Karar 13). Gönderen, motorun vereceği orderId'yi
- * bilmez; emrinin sonucunu (OrderAccepted / OrderRejected) bu alanla eşleştirir. Aynı hesap aynı
- * clientOrderId'yi yalnızca BİR KEZ kabul ettirebilir (tüm zamanlar); tekrarı DUPLICATE_CLIENT_ORDER_ID ile reddedilir.
+ * clientOrderId: the id chosen by the sender (PLAN.md, decision 13). The sender does not know the orderId the
+ * engine will assign; it matches the result of its order (OrderAccepted / OrderRejected) by this field. An account
+ * can get a given clientOrderId accepted only ONCE (for all time); a repeat is rejected with DUPLICATE_CLIENT_ORDER_ID.
  */
 public record NewOrderCommand(long timestamp, long accountId, String clientOrderId,
                               Side side, OrderType type, long price, long quantity) implements EngineCommand {

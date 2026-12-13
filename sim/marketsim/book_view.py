@@ -1,15 +1,15 @@
 """
-Defter görünümü: bir sembolün defterini YALNIZCA engine-events'ten kurar (SIMULATION.md §1, Karar 5).
+Book view: rebuilds a symbol's order book ONLY from engine-events (SIMULATION.md §1, decision 5).
 
-Simülasyondaki trader'lar piyasayı bununla görür; B3'teki özellik çıkarımı da aynı modülü kullanır, böylece
-"emir verildiği andaki defter" iki tarafta aynı hesaplanır. Simülasyonun iç durumuna (trader türü, referans
-fiyat, niyet) burada hiçbir şekilde erişilmez.
+The simulator's traders see the market through it, and B3's feature extraction uses the same module, so "the book
+at the moment an order was placed" is computed the same way on both sides. The simulation's internal state
+(trader type, reference price, intent) is never accessed here.
 
-Kurallar:
-  OrderAccepted  → orderId'nin hesabı öğrenilir (OrderRested hesap taşımaz)
-  OrderRested    → emir deftere eklenir
-  TradeExecuted  → maker'ın kalanı düşer, sıfırlanırsa defterden çıkar
-  OrderCancelled → emir defterdeyse çıkar (USER_REQUESTED; diğer sebeplerde emir zaten deftere girmemiştir)
+Rules:
+  OrderAccepted  → learn the orderId's account (OrderRested carries no account)
+  OrderRested    → the order is added to the book
+  TradeExecuted  → the maker's remainder goes down; at zero it leaves the book
+  OrderCancelled → the order leaves the book if it is there (USER_REQUESTED; for other reasons it never rested)
 """
 from __future__ import annotations
 
@@ -27,7 +27,7 @@ class RestingOrder:
     side: str
     price: int
     remaining: int
-    ts: int          # deftere girdiği an (OrderRested zamanı)
+    ts: int          # when it entered the book (OrderRested time)
 
 
 @dataclass(slots=True, frozen=True)
@@ -45,15 +45,15 @@ class BookView:
         self._orders: dict[int, RestingOrder] = {}
         self._by_account: dict[int, dict[int, RestingOrder]] = {}
         self._level_qty: dict[str, dict[int, int]] = {BUY: {}, SELL: {}}
-        self._prices: dict[str, list[int]] = {BUY: [], SELL: []}   # artan sırada
+        self._prices: dict[str, list[int]] = {BUY: [], SELL: []}   # ascending
         self.trades: deque[Trade] = deque(maxlen=trade_history)
         self.last_trade_price: int | None = None
 
-    # ------------------------------------------------------------------ olaylar
+    # ------------------------------------------------------------------ events
 
     def apply(self, e: dict) -> None:
         if e["symbol"] != self.symbol:
-            raise ValueError(f"Bu görünüm {self.symbol} için, olay {e['symbol']} sembolünden")
+            raise ValueError(f"This view is for {self.symbol}, the event is for {e['symbol']}")
         t = e["type"]
         if t == "OrderAccepted":
             self._account_of[e["orderId"]] = e["accountId"]
@@ -92,7 +92,7 @@ class BookView:
             del self._orders[order_id]
             del self._by_account[o.account_id][order_id]
 
-    # ------------------------------------------------------------------ sorgular
+    # ------------------------------------------------------------------ queries
 
     def best(self, side: str) -> int | None:
         prices = self._prices[side]
@@ -111,12 +111,12 @@ class BookView:
         return None if b is None or a is None else a - b
 
     def mid2(self) -> int | None:
-        """2 × orta fiyat (tam sayı kalsın diye)."""
+        """2 × mid price (so it stays an integer)."""
         b, a = self.best_bid(), self.best_ask()
         return None if b is None or a is None else a + b
 
     def depth(self, side: str, levels: int) -> list[tuple[int, int]]:
-        """En iyi `levels` seviye: [(fiyat, toplam miktar), ...], en iyiden başlayarak."""
+        """The best `levels` levels: [(price, total quantity), ...], best first."""
         prices = self._prices[side]
         chosen = prices[::-1][:levels] if side == BUY else prices[:levels]
         return [(p, self._level_qty[side][p]) for p in chosen]
@@ -125,7 +125,7 @@ class BookView:
         return self._level_qty[side].get(price, 0)
 
     def imbalance(self, levels: int = 3) -> float:
-        """(alış − satış) / toplam, ilk `levels` seviyede. Defter boşsa 0."""
+        """(bid − ask) / total over the first `levels` levels. 0 if the book is empty."""
         b = sum(q for _, q in self.depth(BUY, levels))
         a = sum(q for _, q in self.depth(SELL, levels))
         return 0.0 if a + b == 0 else (b - a) / (a + b)
@@ -134,7 +134,7 @@ class BookView:
         return self._orders.get(order_id)
 
     def orders_of(self, account_id: int) -> dict[int, RestingOrder]:
-        """Hesabın defterdeki emirleri (salt okunur kullanın)."""
+        """The account's orders in the book (treat as read-only)."""
         return self._by_account.get(account_id, {})
 
     def account_of(self, order_id: int) -> int | None:

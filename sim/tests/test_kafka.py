@@ -1,8 +1,8 @@
 """
-Gerçek yol: Kafka + Java motoru. Çalıştırmak için:
-    docker compose up -d && mvn -q compile exec:exec      (ayrı terminalde)
+Real path: Kafka + the Java engine. To run:
+    docker compose up -d && mvn -q compile exec:exec      (in a separate terminal)
     MARKETSIM_KAFKA=localhost:9092 uv run pytest -m kafka
-Her çalıştırma benzersiz semboller kullanır (motor bir sembolü bir kez görebilir; bkz. SymbolAlreadyUsed).
+Each run uses unique symbols (the engine can see a symbol only once; see SymbolAlreadyUsed).
 """
 import os
 import uuid
@@ -15,7 +15,7 @@ from marketsim.simulator import SymbolAlreadyUsed, run_day
 
 BOOTSTRAP = os.environ.get("MARKETSIM_KAFKA")
 pytestmark = [pytest.mark.kafka,
-              pytest.mark.skipif(not BOOTSTRAP, reason="MARKETSIM_KAFKA ayarlı değil (Kafka + EngineApp gerekir)")]
+              pytest.mark.skipif(not BOOTSTRAP, reason="MARKETSIM_KAFKA not set (needs Kafka + EngineApp)")]
 
 
 def _with_symbol(cfg, symbol):
@@ -42,12 +42,12 @@ def test_kafka_runs_are_deterministic_and_match_reference_engine(short_test_day)
     ref = run_day(local_cfg, LocalGateway("SIM-LOCAL"))
 
     assert len(a.commands) > 500
-    # 1. Determinizm: aynı yapılandırma (yalnızca sembol farklı) → aynı komutlar ve aynı olaylar
+    # 1. Determinism: same config (only the symbol differs) → same commands and same events
     assert _strip_symbol(a.commands) == _strip_symbol(b.commands)
     assert _strip_symbol(a.events) == _strip_symbol(b.events)
-    # 2. Python referans motoru Java motoruyla birebir aynı olayları üretiyor (parametre ayarı ona güvenebilir)
+    # 2. The Python reference engine produces exactly the same events as the Java engine (so tuning can rely on it)
     assert _strip_symbol(a.events) == _strip_symbol(ref.events)
-    # 3. Etiket bütünlüğü gerçek motorun olaylarıyla
+    # 3. Label integrity against the real engine's events
     assert report.label_integrity(a.events, a.order_labels) == []
 
 

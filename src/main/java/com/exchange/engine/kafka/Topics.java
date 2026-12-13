@@ -1,12 +1,12 @@
 package com.exchange.engine.kafka;
 
-/** Topic adları. docker-compose.yml'deki kafka-init'in oluşturduklarıyla aynı olmalı. */
+/** Topic names. Must match the topics created by kafka-init in docker-compose.yml. */
 public final class Topics {
 
-    /** Motora giden komutlar. Aynı zamanda journal: hiç silinmez (retention.ms=-1). */
+    /** Commands to the engine. Also the journal: never deleted (retention.ms=-1). */
     public static final String ORDERS = "orders";
 
-    /** Motorun ürettiği olaylar. Gözetim tarafı (Python) bunları okur. */
+    /** Events produced by the engine. The surveillance side (Python) reads these. */
     public static final String ENGINE_EVENTS = "engine-events";
 
     private Topics() {

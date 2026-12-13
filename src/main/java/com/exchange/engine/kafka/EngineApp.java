@@ -12,22 +12,23 @@ import org.slf4j.LoggerFactory;
 import java.util.Properties;
 
 /**
- * Motoru Kafka'ya bağlı çalıştırır. Bir süreç = bir thread; her sembolün kendi motoru ve defteri var.
- * Süreç "orders"taki BÜTÜN sembolleri işler. Sembol filtresi bilerek yok: aynı consumer group'ta farklı
- * filtreli iki süreç, birbirinin sembollerini "atla + commit et" ile sessizce kaybederdi. Sembolleri
- * süreçlere bölmek gerekirse bu, partition sahipliğiyle (subscribe + rebalance) yapılmalı, filtreyle değil.
+ * Runs the engine connected to Kafka. One process = one thread; every symbol has its own engine and book.
+ * The process handles EVERY symbol in "orders". There is deliberately no symbol filter: two processes with
+ * different filters in the same consumer group would silently lose each other's symbols by "skip + commit".
+ * If symbols ever need to be split across processes, that must be done with partition ownership
+ * (subscribe + rebalance), not a filter.
  *
  *   docker compose up -d
  *   mvn -q compile exec:exec
  *
- * Ayarlar (ortam değişkeni):
- *   KAFKA_BOOTSTRAP : varsayılan localhost:9092
+ * Settings (environment variables):
+ *   KAFKA_BOOTSTRAP : default localhost:9092
  *
- * Yeniden başlatma güvenli (K3): motor her açılışta "orders"ı en baştan replay eder, defter
- * kapanmadan önceki hâline birebir döner, daha önce yayınlanmış olaylar tekrar yazılmaz
- * (bkz. KafkaCommandConsumer). Snapshot yok: emir sayısı az olduğu için baştan okumak saniyeler sürer.
+ * Restarts are safe (K3): on every start the engine replays "orders" from the beginning, the book returns exactly
+ * to its state before shutdown, and events published earlier are not written again (see KafkaCommandConsumer).
+ * No snapshots: with this few orders, reading from the start takes seconds.
  *
- * Her şeyi sıfırlamak için (journal dahil!): docker compose down -v && docker compose up -d
+ * To reset everything (including the journal!): docker compose down -v && docker compose up -d
  */
 public final class EngineApp {
 
@@ -41,7 +42,7 @@ public final class EngineApp {
 
         Thread mainThread = Thread.currentThread();
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
-            log.info("Kapanıyor...");
+            log.info("Shutting down...");
             loop.shutdown();
             try {
                 mainThread.join(10_000);
@@ -52,16 +53,16 @@ public final class EngineApp {
 
         try {
             loop.prepare();
-            log.info("Motor çalışıyor: kafka={}, {} → {}", bootstrap, Topics.ORDERS, Topics.ENGINE_EVENTS);
+            log.info("Engine running: kafka={}, {} → {}", bootstrap, Topics.ORDERS, Topics.ENGINE_EVENTS);
             loop.run();
         } finally {
             consumer.close();
             producer.close();
-            log.info("Kapandı. Replay edilen: {}, atlanan mesaj: {}", loop.replayedCount(), loop.skippedCount());
+            log.info("Stopped. Replayed: {}, skipped messages: {}", loop.replayedCount(), loop.skippedCount());
         }
     }
 
-    /** Üretimdeki döngü: filtresiz, bütün semboller. */
+    /** The production loop: no filter, every symbol. */
     static KafkaCommandConsumer newLoop(org.apache.kafka.clients.consumer.Consumer<String, String> consumer,
                                         org.apache.kafka.clients.producer.Producer<String, String> producer) {
         JsonCodec codec = new JsonCodec();
@@ -76,7 +77,7 @@ public final class EngineApp {
         p.put(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrap);
         p.put(ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, StringSerializer.class.getName());
         p.put(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, StringSerializer.class.getName());
-        // acks=all + idempotence: yeniden denemelerde olay çiftlenmez ve sırası bozulmaz
+        // acks=all + idempotence: retries never duplicate or reorder events
         p.put(ProducerConfig.ACKS_CONFIG, "all");
         p.put(ProducerConfig.ENABLE_IDEMPOTENCE_CONFIG, "true");
         p.put(ProducerConfig.LINGER_MS_CONFIG, "5");
@@ -89,7 +90,7 @@ public final class EngineApp {
         p.put(ConsumerConfig.GROUP_ID_CONFIG, GROUP_ID);
         p.put(ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class.getName());
         p.put(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class.getName());
-        // Offset'i biz commit ediyoruz, olaylar yazıldıktan SONRA (KafkaCommandConsumer)
+        // We commit offsets ourselves, AFTER the events are written (KafkaCommandConsumer)
         p.put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, "false");
         p.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest");
         return p;

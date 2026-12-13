@@ -13,15 +13,15 @@ import static com.exchange.engine.model.Side.BUY;
 import static com.exchange.engine.model.Side.SELL;
 import static org.junit.jupiter.api.Assertions.*;
 
-/** JSON formatı (PLAN, Karar 10). Docker gerekmez. */
+/** JSON format (PLAN.md, decision 10). No Docker needed. */
 class JsonCodecTest {
 
     private final JsonCodec codec = new JsonCodec();
 
-    // ------------------------------------------------------------------ olaylar
+    // ------------------------------------------------------------------ events
 
     @Test
-    @DisplayName("Olay JSON'u: v, type, symbol, timestamp başta; emir türü 'orderType'; sayılar tam sayı")
+    @DisplayName("Event JSON: v, type, symbol, timestamp first; order type as 'orderType'; numbers are integers")
     void encodesOrderAccepted() {
         String json = codec.encodeEvent(new OrderAccepted("BTC-TRY", 1_700_000_000_000L,
                 7, 1, "k1", BUY, OrderType.LIMIT, 10_000_000, 5, 3));
@@ -32,7 +32,7 @@ class JsonCodecTest {
     }
 
     @Test
-    @DisplayName("TradeExecuted JSON'u")
+    @DisplayName("TradeExecuted JSON")
     void encodesTradeExecuted() {
         String json = codec.encodeEvent(new TradeExecuted("BTC-TRY", 5, 1, 10, 11, 1, 2, SELL, 10_000_000, 4));
 
@@ -42,7 +42,7 @@ class JsonCodecTest {
     }
 
     @Test
-    @DisplayName("Her olay türü kendi adıyla 'type' alanı taşır")
+    @DisplayName("Every event type carries its own name in the 'type' field")
     void everyEventHasTypeField() {
         assertTrue(codec.encodeEvent(new OrderRejected("S", 1, 1, 1, "k1", RejectReason.INVALID_PRICE))
                 .contains("\"type\":\"OrderRejected\""));
@@ -54,10 +54,10 @@ class JsonCodecTest {
                 .contains("\"type\":\"CancelRejected\""));
     }
 
-    // ------------------------------------------------------------------ komutlar
+    // ------------------------------------------------------------------ commands
 
     @Test
-    @DisplayName("NewOrder komutu okunur")
+    @DisplayName("A NewOrder command is decoded")
     void decodesNewOrder() {
         InboundCommand in = codec.decodeCommand("{\"v\":1,\"type\":\"NewOrder\",\"symbol\":\"BTC-TRY\","
                 + "\"timestamp\":1700000000000,\"accountId\":1,\"clientOrderId\":\"k1\",\"side\":\"BUY\",\"orderType\":\"LIMIT\","
@@ -68,7 +68,7 @@ class JsonCodecTest {
     }
 
     @Test
-    @DisplayName("MARKET emirde price yazılmayabilir, 0 sayılır")
+    @DisplayName("A MARKET order may omit price, which is treated as 0")
     void marketWithoutPrice() {
         InboundCommand in = codec.decodeCommand("{\"v\":1,\"type\":\"NewOrder\",\"symbol\":\"S\",\"timestamp\":1,"
                 + "\"accountId\":1,\"clientOrderId\":\"k1\",\"side\":\"SELL\",\"orderType\":\"MARKET\",\"quantity\":5}");
@@ -77,7 +77,7 @@ class JsonCodecTest {
     }
 
     @Test
-    @DisplayName("Cancel komutu okunur")
+    @DisplayName("A Cancel command is decoded")
     void decodesCancel() {
         InboundCommand in = codec.decodeCommand(
                 "{\"v\":1,\"type\":\"Cancel\",\"symbol\":\"S\",\"timestamp\":9,\"orderId\":42}");
@@ -86,7 +86,7 @@ class JsonCodecTest {
     }
 
     @Test
-    @DisplayName("encodeCommand → decodeCommand aynı komutu verir")
+    @DisplayName("encodeCommand → decodeCommand returns the same command")
     void commandRoundTrip() {
         var order = NewOrderCommand.limit(123, 7, "sim-42", SELL, 10_000_001, 3);
         var cancel = new CancelCommand(456, 9);
@@ -96,7 +96,7 @@ class JsonCodecTest {
     }
 
     @Test
-    @DisplayName("Bilinmeyen ek alanlar yok sayılır (ileriye uyumluluk)")
+    @DisplayName("Unknown extra fields are ignored (forward compatibility)")
     void ignoresUnknownFields() {
         InboundCommand in = codec.decodeCommand(
                 "{\"v\":1,\"type\":\"Cancel\",\"symbol\":\"S\",\"timestamp\":9,\"orderId\":42,\"traceId\":\"abc\"}");
@@ -104,11 +104,11 @@ class JsonCodecTest {
         assertEquals(new CancelCommand(9, 42), in.command());
     }
 
-    // ------------------------------------------------------------------ reddedilenler
+    // ------------------------------------------------------------------ rejected
 
     @ParameterizedTest(name = "price = {0}")
     @ValueSource(strings = {"10000000.0", "1.5", "\"10000000\"", "1e7", "99999999999999999999"})
-    @DisplayName("KRİTİK: fiyat tam sayı değilse reddedilir (long kararının anlamı kalmaz)")
+    @DisplayName("CRITICAL: a non-integer price is rejected (otherwise the long decision would be pointless)")
     void rejectsNonIntegerPrice(String price) {
         String json = "{\"v\":1,\"type\":\"NewOrder\",\"symbol\":\"S\",\"timestamp\":1,\"accountId\":1,\"clientOrderId\":\"k1\","
                 + "\"side\":\"BUY\",\"orderType\":\"LIMIT\",\"price\":" + price + ",\"quantity\":5}";
@@ -121,27 +121,27 @@ class JsonCodecTest {
     @ValueSource(strings = {
             "bozuk json",
             "[1,2,3]",
-            "{\"type\":\"Cancel\",\"symbol\":\"S\",\"timestamp\":1,\"orderId\":1}",                    // v yok
-            "{\"v\":2,\"type\":\"Cancel\",\"symbol\":\"S\",\"timestamp\":1,\"orderId\":1}",            // v yanlış
-            "{\"v\":1,\"type\":\"Modify\",\"symbol\":\"S\",\"timestamp\":1,\"orderId\":1}",            // tür bilinmiyor
-            "{\"v\":1,\"type\":\"Cancel\",\"timestamp\":1,\"orderId\":1}",                             // symbol yok
-            "{\"v\":1,\"type\":\"Cancel\",\"symbol\":\"S\",\"orderId\":1}",                            // timestamp yok
-            "{\"v\":1,\"type\":\"Cancel\",\"symbol\":\"S\",\"timestamp\":1}",                          // orderId yok
+            "{\"type\":\"Cancel\",\"symbol\":\"S\",\"timestamp\":1,\"orderId\":1}",                    // v missing
+            "{\"v\":2,\"type\":\"Cancel\",\"symbol\":\"S\",\"timestamp\":1,\"orderId\":1}",            // wrong v
+            "{\"v\":1,\"type\":\"Modify\",\"symbol\":\"S\",\"timestamp\":1,\"orderId\":1}",            // unknown type
+            "{\"v\":1,\"type\":\"Cancel\",\"timestamp\":1,\"orderId\":1}",                             // symbol missing
+            "{\"v\":1,\"type\":\"Cancel\",\"symbol\":\"S\",\"orderId\":1}",                            // timestamp missing
+            "{\"v\":1,\"type\":\"Cancel\",\"symbol\":\"S\",\"timestamp\":1}",                          // orderId missing
             "{\"v\":1,\"type\":\"NewOrder\",\"symbol\":\"S\",\"timestamp\":1,\"accountId\":1,\"clientOrderId\":\"k1\","
-                    + "\"side\":\"buy\",\"orderType\":\"LIMIT\",\"price\":1,\"quantity\":1}",          // side küçük harf
+                    + "\"side\":\"buy\",\"orderType\":\"LIMIT\",\"price\":1,\"quantity\":1}",          // side in lower case
             "{\"v\":1,\"type\":\"NewOrder\",\"symbol\":\"S\",\"timestamp\":1,\"accountId\":1,\"clientOrderId\":\"k1\","
-                    + "\"side\":\"BUY\",\"orderType\":\"LIMIT\",\"quantity\":1}",                      // LIMIT'te price yok
+                    + "\"side\":\"BUY\",\"orderType\":\"LIMIT\",\"quantity\":1}",                      // LIMIT without price
     })
-    @DisplayName("Biçime uymayan komutlar reddedilir")
+    @DisplayName("Malformed commands are rejected")
     void rejectsMalformed(String json) {
         assertThrows(CommandFormatException.class, () -> codec.decodeCommand(json));
     }
 
     @ParameterizedTest(name = "clientOrderId = {0}")
-    @ValueSource(strings = {"<yok>", "\"\"", "\"   \"", "42", "null"})
-    @DisplayName("clientOrderId zorunlu: eksik, boş, sayı ya da null ise reddedilir")
+    @ValueSource(strings = {"<missing>", "\"\"", "\"   \"", "42", "null"})
+    @DisplayName("clientOrderId is required: rejected if missing, blank, a number or null")
     void rejectsMissingOrInvalidClientOrderId(String value) {
-        String cid = value.equals("<yok>") ? "" : "\"clientOrderId\":" + value + ",";
+        String cid = value.equals("<missing>") ? "" : "\"clientOrderId\":" + value + ",";
         String json = "{\"v\":1,\"type\":\"NewOrder\",\"symbol\":\"S\",\"timestamp\":1,\"accountId\":1," + cid
                 + "\"side\":\"BUY\",\"orderType\":\"LIMIT\",\"price\":100,\"quantity\":5}";
 
@@ -150,7 +150,7 @@ class JsonCodecTest {
     }
 
     @Test
-    @DisplayName("clientOrderId en fazla 64 karakter")
+    @DisplayName("clientOrderId has at most 64 characters")
     void clientOrderIdLengthLimit() {
         String ok = "a".repeat(JsonCodec.MAX_CLIENT_ORDER_ID_LENGTH);
         String tooLong = ok + "a";
@@ -162,7 +162,7 @@ class JsonCodecTest {
     }
 
     @Test
-    @DisplayName("OrderRejected JSON'u clientOrderId taşır (Python her emrin sonucunu bununla eşleştirir)")
+    @DisplayName("OrderRejected JSON carries clientOrderId (Python matches each order's result by it)")
     void rejectedEventCarriesClientOrderId() {
         String json = codec.encodeEvent(new OrderRejected("BTC-TRY", 5, 9, 3, "sim-42", RejectReason.DUPLICATE_CLIENT_ORDER_ID));
 
@@ -171,7 +171,7 @@ class JsonCodecTest {
     }
 
     @Test
-    @DisplayName("İş kuralı ihlalleri (miktar 0 gibi) codec'te DEĞİL motorda reddedilir")
+    @DisplayName("Business-rule violations (such as quantity 0) are rejected by the engine, NOT the codec")
     void businessRulesAreEnginesJob() {
         InboundCommand in = codec.decodeCommand("{\"v\":1,\"type\":\"NewOrder\",\"symbol\":\"S\",\"timestamp\":1,"
                 + "\"accountId\":1,\"clientOrderId\":\"k1\",\"side\":\"BUY\",\"orderType\":\"LIMIT\",\"price\":100,\"quantity\":0}");

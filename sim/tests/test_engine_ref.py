@@ -1,4 +1,4 @@
-"""Python referans motoru, Java sözleşme testlerinin özü. Java ile birebir eşitlik: test_kafka.py."""
+"""Python reference engine: the core of the Java contract tests. Exact equality with Java: test_kafka.py."""
 from marketsim.engine_ref import ReferenceEngine
 from marketsim.messages import BUY, LIMIT, MARKET, SELL, cancel, new_order
 
@@ -21,7 +21,7 @@ def test_price_time_priority_and_maker_price():
     ev = e.handle(lim(4, 4, "d", BUY, 102, 12))
     trades = [x for x in ev if x["type"] == "TradeExecuted"]
     assert [(t["makerOrderId"], t["price"], t["quantity"]) for t in trades] == [(2, 100, 5), (3, 100, 5), (1, 101, 2)]
-    assert types(ev)[-1] == "TradeExecuted"          # tamamen doldu: OrderRested yok
+    assert types(ev)[-1] == "TradeExecuted"          # fully filled: no OrderRested
 
 
 def test_self_trade_prevention_keeps_earlier_fills_and_cancels_rest():

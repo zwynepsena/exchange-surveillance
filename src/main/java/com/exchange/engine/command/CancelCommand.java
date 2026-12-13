@@ -1,5 +1,5 @@
 package com.exchange.engine.command;
 
-/** Defterde bekleyen bir emrin iptal isteği. timestamp: komutun zamanı (epoch ms), dışarıdan gelir. */
+/** Request to cancel an order resting in the book. timestamp: the command's time (epoch ms), supplied from outside. */
 public record CancelCommand(long timestamp, long orderId) implements EngineCommand {
 }

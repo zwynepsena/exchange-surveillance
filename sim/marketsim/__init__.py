@@ -1,1 +1,1 @@
-"""B2: etiketli piyasa simülasyonu. Bkz. docs/SIMULATION.md."""
+"""B2: labelled market simulator. See docs/SIMULATION.md."""

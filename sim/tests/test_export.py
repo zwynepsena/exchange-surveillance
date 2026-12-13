@@ -7,7 +7,7 @@ from marketsim import cli, export
 
 def _generate(root):
     assert cli.main(["generate", "--seed", "3", "--days", "2,27", "--ticks", "400",
-                     "--engine", "local", "--root", str(root)]) in (0, 1)   # 1 = kısa günde AUC kabulü (önemsiz)
+                     "--engine", "local", "--root", str(root)]) in (0, 1)   # 1 = AUC acceptance on a short day (irrelevant)
 
 
 def test_generate_writes_raw_events_and_manifest_that_verify(tmp_path):
@@ -28,11 +28,11 @@ def test_verify_detects_count_mismatch_and_broken_join(tmp_path):
     m = json.loads(mpath.read_text())
     m["days"]["002"]["events"] += 1
     mpath.write_text(json.dumps(m))
-    # Bir etiketi sil: o emrin sonucu etiketsiz kalır
+    # Delete one label: that order's result is left without a label
     lpath = tmp_path / "sim" / "labels" / "orders_labels" / "SIM-D027.parquet"
     t = pq.read_table(lpath)
     pq.write_table(t.slice(1), lpath)
 
     problems = export.verify(tmp_path)
-    assert any("SIM-D002" in p and "olay" in p for p in problems)
+    assert any("SIM-D002" in p and "events" in p for p in problems)
     assert any("SIM-D027" in p and "1:1" in p for p in problems)

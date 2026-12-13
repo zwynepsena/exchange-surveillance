@@ -1,210 +1,210 @@
-# B2 — Etiketli piyasa simülasyonu: tasarım
+# B2 — Labelled market simulation: design
 
-Durum: **onaylandı** (kararlar §8'de). Önceki taslaktaki **[öneri]** ve **[karar gerekli]** işaretleri kaldırıldı; verilen kararlar ilgili bölümlere işlendi.
+Status: **approved** (decisions in §8). The **[proposal]** and **[decision needed]** markers from the earlier draft have been removed; the decisions made are written into the relevant sections.
 
 ---
 
-## 1. Genel akış
+## 1. Overall flow
 
 ```
-  config.yaml (gün başına, seed'li)
+  config.yaml (per day, seeded)
         │
         ▼
  ┌──────────── sim (Python) ────────────┐        orders (key = SIM-D001)
- │ tick t:                              │ ─────────────────────────────────►  Java motoru
- │  1. referans fiyat adımı (random walk)│                                     (her sembole ayrı defter)
- │  2. her trader karar verir           │ ◄─────────────────────────────────
- │  3. komutları seed'li sırayla gönder │        engine-events
- │  4. tüm sonuçları bekle (lockstep)   │
- │  5. defter görünümünü güncelle       │
+ │ tick t:                              │ ─────────────────────────────────►  Java engine
+ │  1. reference price step (random walk)│                                    (a separate book per symbol)
+ │  2. each trader decides              │ ◄─────────────────────────────────
+ │  3. send commands in seeded order    │        engine-events
+ │  4. wait for all results (lockstep)  │
+ │  5. update the book view             │
  └──────────────┬───────────────────────┘
                 ▼
-   labels/: accounts, episodes, orders_labels (Parquet)  ── Kafka'ya GİTMEZ
+   labels/: accounts, episodes, orders_labels (Parquet)  ── NEVER go to Kafka
 ```
 
-### Lockstep: aynı seed = aynı veri
+### Lockstep: same seed = same data
 
-Her tick'te simülasyon şu adımları izler:
+In each tick the simulation:
 
-1. Komutları gönderir. Trader'ların tick içindeki sırası **her tick'te seed'li olarak karıştırılır.** Sabit bir sıra (örneğin hep önce piyasa yapıcılar) motorun verdiği `sequence` numaralarına yansır ve model trader türünü sıradan ezberleyebilirdi. Karıştırma seed'li olduğu için determinizm bozulmaz.
-2. Komutların sonuçları gelene kadar bekler:
-   - Her `NewOrder` için `clientOrderId`'si eşleşen bir `OrderAccepted` ya da `OrderRejected`.
-   - Her `Cancel` için `orderId`'si eşleşen bir `OrderCancelled(USER_REQUESTED)` ya da `CancelRejected`. İptal komutlarında `clientOrderId` yok; ama iptal edilen emrin `orderId`'si, o emir kabul edildiğinde zaten öğrenilmiş oluyor.
-3. Ancak bundan sonra bir sonraki tick'e geçer.
+1. Sends the commands. The order of traders within a tick is **shuffled with the seed every tick.** A fixed order (for example market makers always first) would show up in the engine's `sequence` numbers, and the model could learn the trader type from the order. The shuffle is seeded, so determinism is kept.
+2. Waits until the results of the commands arrive:
+   - For each `NewOrder`, an `OrderAccepted` or `OrderRejected` with a matching `clientOrderId`.
+   - For each `Cancel`, an `OrderCancelled(USER_REQUESTED)` or `CancelRejected` with a matching `orderId`. Cancel commands carry no `clientOrderId`, but the `orderId` of the cancelled order was already learned when that order was accepted.
+3. Only then moves on to the next tick.
 
-Motor deterministik ve sembolün bütün komutları tek bir partition'dan geçiyor. Trader'ların kararları da yalnızca önceki tick'lerin sonuçlarına ve seed'li rastgele sayılara bağlı. Bu yüzden aynı `config.yaml` her çalıştırmada **birebir aynı** komutları ve olayları üretir. Bunu bir test doğrulayacak (§7).
+The engine is deterministic, and all commands for a symbol go through a single partition. Trader decisions also depend only on the results of earlier ticks and on seeded random numbers. So the same `config.yaml` produces **exactly the same** commands and events on every run. A test checks this (§7).
 
-### Trader'ların piyasayı görmesi
+### How traders see the market
 
-Simülasyon `engine-events`'i okuyup her sembol için bir **defter görünümü** tutar:
-- `OrderRested` ekler,
-- `TradeExecuted` maker'ın miktarını düşürür,
-- `USER_REQUESTED` sebepli `OrderCancelled` siler.
+The simulation reads `engine-events` and keeps a **book view** for each symbol:
+- `OrderRested` adds,
+- `TradeExecuted` reduces the maker's quantity,
+- `OrderCancelled` with reason `USER_REQUESTED` removes.
 
-Trader'lar en iyi fiyatları, derinliği, son işlem fiyatını ve kendi açık emirlerini bu görünümden okur. Bu kod ayrı bir modüldür (`sim/book_view.py`). B3'te özellik çıkarımı aynı modülü kullanır, böylece "emir verildiği andaki defter" iki tarafta da aynı şekilde hesaplanır.
+Traders read best prices, depth, the last trade price and their own open orders from this view. This code is a separate module (`sim/book_view.py`). Feature extraction in B3 uses the same module, so "the book at the moment the order was placed" is computed the same way on both sides.
 
-**Şart:** B3'teki özellikler **yalnızca `engine-events`'ten** hesaplanır. Simülasyonun iç durumu (trader türü, referans fiyat, niyet) asla özellik olarak kullanılmaz. Etiket dosyaları yalnızca hedef değişkeni ve değerlendirmeyi üretmek için okunur.
+**Requirement:** Features in B3 are computed **only from `engine-events`**. The simulation's internal state (trader type, reference price, intent) is never used as a feature. The label files are read only to produce the target variable and the evaluation.
 
-### Zaman
+### Time
 
-- **1 tick = 1 saniye** simülasyon zamanı.
-- Bir komutun zamanı: `gün_başlangıcı + tick × 1000 + tick içindeki sıra`. Milisaniye cinsinden; tick içindeki sıra emirlerin zaman damgalarının çakışmasını önler.
-- 50.000 komut, tick başına ortalama yaklaşık 7-8 komut demek. Bu da yaklaşık 6.500 tick, yani **yaklaşık 1,8 saatlik** bir işlem günü eder. B1'de önerilen 1, 5 ve 30 dakikalık pencereler bu süreye sığar.
+- **1 tick = 1 second** of simulated time.
+- A command's time: `day_start + tick × 1000 + index within the tick`, in milliseconds. The index within the tick keeps order timestamps from colliding.
+- 50,000 commands means about 7-8 commands per tick on average. That is about 6,500 ticks, a trading day of **about 1.8 hours**. The 1, 5 and 30 minute windows suggested in B1 fit into this.
 
-### Referans fiyat
+### Reference price
 
-Referans fiyat basit bir random walk:
+The reference price is a simple random walk:
 
 ```
-ref[t+1] = ref[t] + round(N(0, σ))   // tick cinsinden
+ref[t+1] = ref[t] + round(N(0, σ))   // in ticks
 ```
 
-Başlangıç değeri 10.000'dir: 1 tick = 0,01 TL olduğu için 100,00 TL'ye karşılık gelir. σ günden güne rastgele seçilir. Bu sayede "sakin gün" ve "oynak gün" çeşitliliği oluşur.
+The starting value is 10,000: since 1 tick = 0.01 TRY, that is 100.00 TRY. σ is drawn at random per day, which gives a mix of "calm days" and "volatile days".
 
-Referans fiyatı yalnızca normal trader'lar görür. Momentum trader'ları ve manipülatörler bunun yerine defter görünümünü ve son işlemleri kullanır.
+Only normal traders see the reference price. Momentum traders and manipulators use the book view and recent trades instead.
 
 ---
 
-## 2. Trader'lar
+## 2. Traders
 
-| Tür | Sayı / gün | Davranış (özet) | Veride neye benzer (B1) |
+| Type | Count / day | Behaviour (summary) | What it looks like in the data (B1) |
 |---|---|---|---|
-| Piyasa yapıcı | 2-3 | Referans fiyatın iki tarafında, birkaç seviyede kotasyon verir. Envanteri büyüdükçe fiyatı kaydırır. Referans fiyat değişince emirlerini iptal edip yeniden koyar. | Yüksek iptal oranı, kısa ömür, **iki taraflı ve simetrik**. Spoofing ve layering'in masum benzeri. |
-| Gürültü trader'ı | 120-180 | Rastgele aralıklarla referans fiyat ± birkaç tick'e küçük limit emirler verir, ara sıra piyasa emri ve iptal. | Arka plan |
-| Momentum trader'ı | 5-10 | Son N işlemin fiyat eğilimini izler ve eğilim yönünde agresif emir verir. | Spoofing'e "kanan" taraf, pump & dump'ın peşine takılan alıcı |
-| Büyük yatırımcı | 2-3 | Gün içinde tek yönde büyük bir hedef pozisyonu dilimleyerek toplar (TWAP benzeri). | Tek yönlü baskı, büyük emirler. Spoofing'in "büyük emir" özelliğinin masum benzeri. |
-| **Wash trading halkası** | 2-4 halka × 2-4 hesap | Halka içindeki hesaplar birbirine sırayla satar. Birinin koyduğu emri hemen öteki alır. Fiyat referansa yakındır, net pozisyon sıfıra yakındır. Belirli oranda halka dışıyla da işlem yapar. | B1 §3 |
-| **Spoofer** | 3-5 | Döngü: bir tarafa büyük spoof emri koyar → karşı taraftaki küçük gerçek emri dolar ya da zaman aşımına uğrar → spoof emrini iptal eder. | B1 §4 |
+| Market maker | 2-3 | Quotes on several levels on both sides of the reference price. Shifts its prices as its inventory grows. Cancels and re-places its orders when the reference price changes. | High cancel ratio, short lifetime, **two-sided and symmetric**. The innocent look-alike of spoofing and layering. |
+| Noise trader | 120-180 | At random intervals places small limit orders at reference price ± a few ticks; occasional market orders and cancels. | Background |
+| Momentum trader | 5-10 | Watches the price trend of the last N trades and places aggressive orders in the trend's direction. | The side that "falls for" spoofing; the buyer that follows a pump & dump |
+| Large investor | 2-3 | Builds a large one-sided target position over the day in slices (TWAP-like). | One-sided pressure, large orders. The innocent look-alike of the "large order" feature of spoofing. |
+| **Wash-trading ring** | 2-4 rings × 2-4 accounts | Accounts in the ring take turns selling to each other. An order placed by one is taken right away by another. Prices stay near the reference and the net position near zero. A set share of its trading is with outsiders. | B1 §3 |
+| **Spoofer** | 3-5 | Cycle: places a large spoof order on one side → its small genuine order on the other side fills or times out → cancels the spoof order. | B1 §4 |
 
-Hesap id'leri gün başına **seed'li olarak rastgele karıştırılır.** Aksi hâlde manipülatörler hep küçük ya da hep büyük id'lerde toplanır ve model id'yi ezberler. Hesap id'si hiçbir zaman özellik olarak kullanılmaz.
+Account ids are **shuffled with the seed** per day. Otherwise manipulators would always cluster at low or high ids and the model would learn the id. The account id is never used as a feature.
 
-### Manipülatör oranı (%5-10)
+### Manipulator ratio (5-10%)
 
-Senin başta verdiğin sayılarla manipülatör oranı %10-35 çıkıyordu. Bu yüzden gürültü trader'ı sayısı **120-180**'e çıkarıldı. Gün yapılandırması örneklenince oran %5-10 dışına çıkarsa yapılandırma **yeniden örneklenir.** Yeniden örnekleme, günün seed'inden türeyen aynı rastgele sayı üretecinden yapılır; dolayısıyla aynı seed her zaman aynı yapılandırmayı verir. Kaç deneme gerektiği `config.yaml`'a yazılır.
+With the counts in the first draft, the manipulator ratio came out at 10-35%. So the number of noise traders was raised to **120-180**. If a sampled day configuration falls outside 5-10%, the configuration is **resampled.** Resampling uses the same random generator derived from the day's seed, so the same seed always gives the same configuration. The number of attempts is written to `config.yaml`.
 
-**Manipülatif emir oranı (%1-3):** Hesaplanma biçimi şöyle olacak:
+**Manipulative order ratio (1-3%):** It is computed as:
 
 ```
-manipülatif emir oranı = (spoof emirleri + wash bacakları) / gün içindeki toplam NewOrder sayısı
+manipulative order ratio = (spoof orders + wash legs) / total NewOrders in the day
 ```
 
-Manipülatörlerin emir sıklıkları bu oranı tutturacak şekilde ayarlanacak ve gün raporunda gösterilecek. Spoofer'ın karşı taraftaki küçük gerçek emri etiketlerde ayrı bir rol olarak tutulacak, ama bu orana **sayılmayacak**. Bu emir tek başına masumdur; anlamı ancak dizinin içinde ortaya çıkar.
+The manipulators' order rates are tuned to hit this ratio, and it is shown in the day report. The spoofer's small genuine order on the other side is kept as a separate role in the labels but is **not counted** in this ratio. That order is innocent on its own; its meaning only shows within the sequence.
 
 ---
 
-## 3. Manipülatör parametreleri ve görülmemiş varyantlar
+## 3. Manipulator parameters and unseen variants
 
-Her manipülatör için parametreler, kendi aralığından gün yapılandırmasında rastgele seçilir. Test günleri bilerek **eğitimde hiç görülmemiş** değerler ve biçimler içerir:
+Each manipulator's parameters are drawn at random from their range in the day configuration. Test days deliberately include values and forms **never seen in training**:
 
-| Parametre | Eğitim ve doğrulama | Test (görülmemiş) |
+| Parameter | Training and validation | Test (unseen) |
 |---|---|---|
-| Wash halka büyüklüğü | 2-3 hesap | **4 hesap** |
-| Wash: halka dışıyla işlem oranı | %0-20 | **%30-40** (daha iyi gizlenen halka) |
-| Spoof büyüklüğü / seviye derinliği | 3-6× | 2-3× (daha ince) ve 8-10× |
-| Spoof emrinin ömrü | 2-5 tick | 1 tick ve 8-12 tick |
-| Spoof seviye sayısı | 1 seviye | **2-4 seviye = layering** |
+| Wash ring size | 2-3 accounts | **4 accounts** |
+| Wash: share of trading with outsiders | 0-20% | **30-40%** (a better-hidden ring) |
+| Spoof size / level depth | 3-6× | 2-3× (subtler) and 8-10× |
+| Spoof order lifetime | 2-5 ticks | 1 tick and 8-12 ticks |
+| Spoof level count | 1 level | **2-4 levels = layering** |
 
-Layering yalnızca test günlerinde, spoofing'in görülmemiş bir varyantı olarak bulunur. B4'te **ayrı raporlanır:** model tek seviyeli spoofing'i öğrenip çok seviyeli layering'i yakalayabiliyor mu?
+Layering appears only on test days, as an unseen variant of spoofing. It is **reported separately** in B4: can a model that learned single-level spoofing catch multi-level layering?
 
-Doğrulama günleri eğitimle aynı dağılımdan gelir; hiperparametre seçimi bu günlerle yapılır. Test günleri yalnızca son değerlendirmede açılır.
-
----
-
-## 4. Günler ve semboller
-
-- **30 gün:** `SIM-D001` … `SIM-D020` eğitim, `SIM-D021` … `SIM-D025` doğrulama, `SIM-D026` … `SIM-D030` test.
-- **Her gün ayrı bir semboldür, dolayısıyla ayrı bir defteri vardır.** Bir günün açık emirleri ertesi güne taşınmaz.
-- Veri gün bazında bölündüğü için aynı günün pencereleri farklı kümelere düşmez ve sızıntı olmaz (PLAN, kritik nokta 7).
-- Her günün seed'i ana seed'den türetilir: `seed_gün = hash(ana_seed, gün)`. Tek bir gün diğerlerinden bağımsız olarak yeniden üretilebilir.
-
-### Motor değişikliği: çok sembol
-
-Motor önceden tek bir sembol için çalışıyordu ve başka sembole ait komutları atlıyordu. Karar şu: **tek süreç, sembol başına bir motor.**
-- `KafkaCommandConsumer`, bir sembolün ilk komutu geldiğinde o sembol için yeni bir `MatchingEngine` ve defter oluşturur.
-- Hepsi tek thread'de çalışır. Her motor yalnızca kendi sembolünün komutlarını, sırasıyla görür; bu yüzden determinizm korunur.
-- Consumer group adı sembolden bağımsızdır: `matching-engine`.
-- **Sembol filtresi üretimde yok.** Aynı group'ta farklı filtreli iki süreç, birbirinin sembollerini "atla + commit et" ile sessizce kaybederdi. Süreç bütün sembolleri işler. Sembolleri süreçlere bölmek gerekirse bu, partition sahipliğiyle (subscribe + rebalance) yapılmalı. Filtre yalnızca testlerde, paylaşılan Kafka container'ında testleri birbirinden ayırmak için vardır (package-private).
-- **Sembol ↔ partition:** determinizm, bir sembolün bütün komutlarının tek partition'dan gelmesine dayanır, bu yüzden simülatör key = sembol kullanır (ve `enable.idempotence=true`). Motor her sembolün ilk görüldüğü partition'ı hatırlar. Aynı sembol başka bir partition'da görünürse commit etmeden durur.
-
-**Çok partition:** "Commit edilmiş offset'e kadar olayları yayınlama" kuralı ve "replay bitmeden commit etme" kuralı **her partition için ayrı** çalışır. Bir partition replay'i bitirmiş olabilir, diğeri bitirmemiş olabilir. Bunu ayrı bir test doğrular.
-
-`orderId`'ler sembol başına 1'den başlar, bu yüzden B3'te birleştirme anahtarı `(symbol, accountId, clientOrderId)` olur.
+Validation days come from the same distribution as training; hyperparameters are chosen on them. Test days are opened only for the final evaluation.
 
 ---
 
-## 5. Çıktılar
+## 4. Days and symbols
 
-Kafka'ya yalnızca komutlar gider. Etiketler bir dosya kümesine yazılır:
+- **30 days:** `SIM-D001` … `SIM-D020` training, `SIM-D021` … `SIM-D025` validation, `SIM-D026` … `SIM-D030` test.
+- **Each day is a separate symbol, so it has its own book.** A day's open orders do not carry over to the next day.
+- Since the data is split by day, windows of the same day never land in different sets, so there is no leakage (PLAN.md, critical point 7).
+- Each day's seed is derived from the master seed with numpy `SeedSequence([master_seed, day, stream])`. A single day can be regenerated independently of the others.
+
+### Engine change: multiple symbols
+
+The engine used to run for a single symbol and skip commands for other symbols. The decision: **one process, one engine per symbol.**
+- `KafkaCommandConsumer` creates a new `MatchingEngine` and book for a symbol when that symbol's first command arrives.
+- Everything runs on one thread. Each engine sees only its own symbol's commands, in order, so determinism is kept.
+- The consumer group name does not depend on the symbol: `matching-engine`.
+- **There is no symbol filter in production.** Two processes with different filters in the same group would silently lose each other's symbols through "skip + commit". The process handles all symbols. If symbols ever need to be split across processes, that must be done with partition ownership (subscribe + rebalance). The filter exists only in tests, to keep tests apart in the shared Kafka container (package-private).
+- **Symbol ↔ partition:** determinism relies on all commands for a symbol coming from one partition, so the simulator uses key = symbol (and `enable.idempotence=true`). The engine remembers the partition where it first saw each symbol. If the same symbol shows up on a different partition, it stops without committing.
+
+**Multiple partitions:** The rule "don't publish events up to the committed offset" and the rule "don't commit before replay is finished" work **per partition**. One partition may have finished replay while another has not. A separate test checks this.
+
+`orderId`s start at 1 per symbol, so the join key in B3 is `(symbol, accountId, clientOrderId)`.
+
+---
+
+## 5. Outputs
+
+Only commands go to Kafka. Labels are written to a set of files:
 
 ```
 data/
-├── raw/events/day=001/part-0.parquet         # günün engine-events'i (motor sırasıyla, Kafka partition/offset ile)
-├── raw/manifest.json                         # git commit, gün başına seed + config, sayılar, üretim zamanı, kabul sonucu
-├── sim/days/SIM-D001/config.yaml             # seed, split, sayılar, örneklenen bütün parametreler
-├── sim/days/SIM-D001/report.yaml             # gün raporu (§7)
+├── raw/events/day=001/part-0.parquet         # the day's engine-events (in engine order, with Kafka partition/offset)
+├── raw/manifest.json                         # git commit, per-day seed + config, counts, generation time, acceptance result
+├── sim/days/SIM-D001/config.yaml             # seed, split, counts, every sampled parameter
+├── sim/days/SIM-D001/report.yaml             # day report (§7)
 └── sim/labels/{accounts,episodes,orders_labels}/SIM-D001.parquet
 ```
 
-**B3 yalnızca bu dosyaları okur, Kafka'yı asla.** Etiketler gün başına ayrı dosyadır (günler birbirinden bağımsız yeniden üretilebilsin); her klasör tek tablo olarak okunur: `pyarrow.dataset.dataset("data/sim/labels/orders_labels")`. `marketsim verify` yalnızca dosyalardan manifest sayılarını ve etiket ↔ olay birleşiminin 1:1 olduğunu doğrular.
+**B3 reads only these files, never Kafka.** Labels are one file per day (so days can be regenerated independently); each folder is read as a single table: `pyarrow.dataset.dataset("data/sim/labels/orders_labels")`. `marketsim verify` checks, from the files alone, the manifest counts and that the label ↔ event join is 1:1.
 
-| Dosya | Satır | Sütunlar |
+| File | Rows | Columns |
 |---|---|---|
-| `accounts` | gün × hesap | `symbol`, `account_id`, `trader_type` (`market_maker` / `noise` / `momentum` / `large_investor` / `wash` / `spoofer`), `is_manipulator`, `group_id` (wash halkası; diğerleri için boş), `params` (JSON) |
-| `episodes` | manipülasyon olayı | `symbol`, `episode_id`, `type` (`wash` / `spoof` / `layering`), `account_ids` (liste), `start_ts`, `end_ts`, `variant` (`seen` / `unseen`), `params` (JSON) |
-| `orders_labels` | simülasyonun gönderdiği her emir | `symbol`, `account_id`, `client_order_id`, `tick`, `ts`, `trader_type`, `is_manipulative`, `role` (`normal` / `spoof` / `spoof_genuine_leg` / `wash_leg`), `episode_id` (boş olabilir) |
+| `accounts` | day × account | `symbol`, `account_id`, `trader_type` (`market_maker` / `noise` / `momentum` / `large_investor` / `wash` / `spoofer`), `is_manipulator`, `group_id` (wash ring; empty for others), `params` (JSON) |
+| `episodes` | manipulation episode | `symbol`, `episode_id`, `type` (`wash` / `spoof` / `layering`), `account_ids` (list), `start_ts`, `end_ts`, `variant` (`seen` / `unseen`), `params` (JSON) |
+| `orders_labels` | every order the simulation sends | `symbol`, `account_id`, `client_order_id`, `tick`, `ts`, `trader_type`, `is_manipulative`, `role` (`normal` / `spoof` / `spoof_genuine_leg` / `wash_leg`), `episode_id` (may be empty) |
 
-**Pencere etiketleri B3'te türetilecek.** Örneğin "bu hesap bu 5 dakikalık pencerede bir episode'a katıldı mı?" sorusunun cevabı `episodes` ve `orders_labels` dosyalarından çıkarılır.
+**Window labels are derived in B3.** For example, the answer to "did this account take part in an episode in this 5-minute window?" comes from the `episodes` and `orders_labels` files.
 
-`clientOrderId` **seed'li rastgele ve anlamsızdır**: 16 karakterlik onaltılık bir dizi (örneğin `9f2c41ab07de5513`). İçinde gün, hesap, trader türü ya da sıra bilgisi taşımaz; aksi hâlde model bu bilgiyi kimlikten okuyabilirdi. Gün içinde benzersiz olması kontrol edilir. Simülasyon kopya emir göndermez; tekrar kontrolü motorun işi.
+`clientOrderId` is **seeded random and meaningless**: a 16-character hex string (for example `9f2c41ab07de5513`). It carries no day, account, trader type or order information; otherwise the model could read that information from the id. Uniqueness within the day is checked. The simulation does not send duplicate orders; duplicate detection is the engine's job.
 
-`data/` klasörü git'e eklenmez. Veri, `config.yaml` dosyalarından her zaman yeniden üretilebilir; README'ye bunun komutu yazılır.
-
----
-
-## 6. Teknik
-
-- **Konum:** `sim/`. Python 3.12, `uv` ya da `pip` ile `pyproject.toml`.
-- **Bağımlılıklar:** `confluent-kafka`, `numpy`, `pyarrow`, `pyyaml`.
-- Fiyat ve miktar her zaman Python `int` olarak tutulur; float'a dönüşmez (Karar 10). Kodda `int`'e çevrilmemiş bir NumPy değerinin JSON'a yazılmasını engelleyen bir kontrol bulunur.
-- **Python referans motoru (`engine_ref.py`):** Java motorunun Python kopyası. Yalnızca testler ve hızlı parametre ayarı için (`--engine local`, bir gün yaklaşık 2 sn). B3'ün verisi her zaman Kafka üzerinden Java motorundan gelir. İki motorun aynı komutlara birebir aynı olayları ürettiği Kafka testinde sınanır.
-- **Lockstep'te tick'in bitişi:** ek bir "bariyer" mesajı yok. Her komutun son olayı tanınabilir (OrderRejected, taker'ı dolduran son TradeExecuted, OrderRested, SELF_TRADE_PREVENTION / NO_LIQUIDITY iptali, iptal sonucu). Tick'in bütün komutları bitince ona ait bütün olaylar alınmış olur.
-- **Kafka producer:** key her zaman sembol, `enable.idempotence=true`, `acks=all`.
-- **Sembol bir kez kullanılır:** motor bir sembolün defterini ve görülmüş `clientOrderId`'lerini kalıcı tutar. Simülatör motorun her `NewOrder`'a vereceği `orderId`'yi önceden bilir ve her sonucu kontrol eder. İlk `orderId` 1 değilse sembol daha önce kullanılmıştır ve gün hemen durur. Yeniden üretmek için: `docker compose down -v`. Testler `SIM-T…` sembolleri kullanır; B3 yalnızca `SIM-D…` sembollerini okumalı.
-- **Ölçülen çalışma süresi:** tick başına yaklaşık 16 ms, gün başına yaklaşık 1,7 dakika, 30 gün için yaklaşık 50 dakika.
-- **Eski tahmin:** Lockstep'te her tick bir gidiş-dönüş kadar sürer. Producer'ın `linger` süresi ve consumer'ın poll'u ile bu yaklaşık 10-30 ms eder. Gün başına yaklaşık 6.500 tick, gün başına **1-3 dakika**, 30 gün için **yarım saat ile 1,5 saat** arası demek. Günler ayrı semboller olduğu için gerekirse paralel çalıştırılabilir.
+The `data/` folder is not added to git. The data can always be regenerated from the `config.yaml` files; the README gives the command.
 
 ---
 
-## 7. Kabul kriterleri
+## 6. Technical
 
-1. **Determinizm:** Aynı gün iki kez üretilince `orders`'a giden komutlar ve gelen olaylar birebir aynı olmalı. Bu, otomatik bir test olarak yazılacak.
-2. **Gün raporu:** Her gün için kısa bir rapor üretilir ve oranlar hedef aralıkta olmalı:
-   - komut ve işlem sayısı,
-   - ortalama spread,
-   - son işlem fiyatının referans fiyatı ne kadar takip ettiği,
-   - manipülatör hesap oranı (hedef %5-10),
-   - manipülatif emir oranı (hedef %1-3),
-   - reddedilen emir oranı.
-3. **Etiket bütünlüğü:** `orders_labels` dosyasındaki her emir için motorda tam olarak bir `OrderAccepted` ya da `OrderRejected` bulunmalı. Bu, Karar 13'teki birleştirme garantisinin doğrulamasıdır.
-4. **Masum benzerler gerçekten benziyor mu?** Piyasa yapıcıların iptal oranı spoofer'larınkiyle aynı büyüklükte olmalı. Olmazsa model kolay yoldan "çok iptal = manipülatör" kuralını öğrenir. Bu kontrol gün raporunda görünecek.
-5. **Simülasyon fazla kolay olmamalı.** Hesap bazında her tekil özellik için, manipülatörü normalden ayırmada **tek başına AUC** hesaplanır. Özellikler: iptal oranı, ortalama emir büyüklüğü, defterde kalma süresi (medyan), emir sıklığı.
-   - Özellikler **yalnızca `engine-events`'ten** hesaplanır.
-   - AUC yön bağımsızdır: `max(AUC, 1 − AUC)`.
-   - Herhangi bir özellik **0,95'i aşarsa** simülasyon fazla kolay demektir. O özelliği tek başına ele veren parametreler ayarlanır.
-   - **Resmî kabul (karar):** AUC, her split'in (train / val / test) bütün günleri birleştirilerek hesaplanır ve 0,95'i aşmamalıdır. Tek bir günün AUC'si (günde 10-17 manipülatörle gürültülü) yalnızca gün raporunda **uyarı** olarak görünür. Sonuç `manifest.json`'a yazılır.
+- **Location:** `sim/`. Python 3.12, `pyproject.toml` with `uv` or `pip`.
+- **Dependencies:** `confluent-kafka`, `numpy`, `pyarrow`, `pyyaml`.
+- Prices and quantities are always kept as Python `int`, never converted to float (decision 10). The code has a check that prevents a NumPy value not converted to `int` from being written to JSON.
+- **Python reference engine (`engine_ref.py`):** A Python copy of the Java engine. Only for tests and fast parameter tuning (`--engine local`, about 2 s per day). B3's data always comes from the Java engine through Kafka. A Kafka test checks that both engines produce exactly the same events for the same commands.
+- **End of a tick in lockstep:** there is no extra "barrier" message. Each command's last event is recognisable (OrderRejected, the last TradeExecuted that fills the taker, OrderRested, a SELF_TRADE_PREVENTION / NO_LIQUIDITY cancel, a cancel result). Once all of a tick's commands are finished, all of its events have been received.
+- **Kafka producer:** key is always the symbol, `enable.idempotence=true`, `acks=all`.
+- **A symbol is used once:** the engine keeps a symbol's book and seen `clientOrderId`s permanently. The simulator knows in advance the `orderId` the engine will give each `NewOrder` and checks every result. If the first `orderId` is not 1, the symbol was used before and the day stops immediately. To regenerate: `docker compose down -v`. Tests use `SIM-T…` symbols; B3 should read only `SIM-D…` symbols.
+- **Measured run time:** about 16 ms per tick, about 1.7 minutes per day, about 50 minutes for 30 days.
+- **Earlier estimate:** In lockstep each tick takes one round trip. With the producer's `linger` time and the consumer's poll, that is about 10-30 ms. About 6,500 ticks per day means **1-3 minutes** per day and **half an hour to 1.5 hours** for 30 days. Since days are separate symbols, they can be run in parallel if needed.
 
 ---
 
-## 8. Kararlar
+## 7. Acceptance criteria
 
-| # | Konu | Karar |
+1. **Determinism:** When the same day is generated twice, the commands sent to `orders` and the events received must be exactly the same. This is an automated test.
+2. **Day report:** A short report is produced for each day, and the ratios must be in the target range:
+   - command and trade counts,
+   - average spread,
+   - how closely the last trade price tracks the reference price,
+   - manipulator account ratio (target 5-10%),
+   - manipulative order ratio (target 1-3%),
+   - rejected order ratio.
+3. **Label integrity:** For every order in `orders_labels` there must be exactly one `OrderAccepted` or `OrderRejected` from the engine. This verifies the join guarantee of decision 13.
+4. **Do the innocent look-alikes really look alike?** The market makers' cancel ratio must be of the same order as the spoofers'. Otherwise the model learns the easy rule "cancels a lot = manipulator". This check shows in the day report.
+5. **The simulation must not be too easy.** For each single per-account feature, the **standalone AUC** for separating manipulators from normal accounts is computed. Features: cancel ratio, average order size, time resting in the book (median), order rate.
+   - Features are computed **only from `engine-events`**.
+   - The AUC is direction-free: `max(AUC, 1 − AUC)`.
+   - If any feature **exceeds 0.95**, the simulation is too easy. The parameters that give that feature away on its own are tuned.
+   - **Formal acceptance (decided):** The AUC is computed with all days of each split (train / val / test) pooled and must not exceed 0.95. A single day's AUC (noisy, with 10-17 manipulators per day) only shows up as a **warning** in the day report. The result is written to `manifest.json`.
+
+---
+
+## 8. Decisions
+
+| # | Topic | Decision |
 |---|---|---|
-| 0 | Simülasyon biçimi | Tick bazlı lockstep; aynı seed = aynı veri. Referans fiyat random walk. |
-| 1 | Çok sembol | Tek süreç, sembol başına motor. Replay ve commit her partition için ayrı; bunu bir test doğrular. |
-| 2 | Manipülatör oranı | Gürültü trader'ı 120-180. Oran %5-10 dışındaysa günün seed'inden deterministik yeniden örnekleme. |
-| 3 | Tick | 1 tick = 1 s. Trader'ların tick içindeki sırası her tick'te seed'li karıştırılır. |
-| 4 | Layering | Yalnızca test günlerinde; B4'te ayrı raporlanır. |
-| 5 | Defter modülü | Ortak (`sim/book_view.py`). B3 özellikleri yalnızca `engine-events`'ten hesaplanır. |
-| 6 | Kimlikler | Hesap id'leri seed'li karıştırılır. `clientOrderId` seed'li rastgele ve anlamsız. |
-| 7 | Birleştirme anahtarı | `(symbol, accountId, clientOrderId)` |
-| 8 | Zorluk kontrolü | Tekil özellik AUC'si 0,95'i aşmamalı (kabul kriteri 5): split başına birleşik AUC resmî ölçüt, gün başına AUC yalnızca uyarı. |
+| 0 | Simulation style | Tick-based lockstep; same seed = same data. Reference price is a random walk. |
+| 1 | Multiple symbols | One process, one engine per symbol. Replay and commit per partition; a test checks this. |
+| 2 | Manipulator ratio | 120-180 noise traders. If the ratio is outside 5-10%, deterministic resampling from the day's seed. |
+| 3 | Tick | 1 tick = 1 s. Trader order within a tick is shuffled with the seed every tick. |
+| 4 | Layering | Test days only; reported separately in B4. |
+| 5 | Book module | Shared (`sim/book_view.py`). B3 features are computed only from `engine-events`. |
+| 6 | Identifiers | Account ids shuffled with the seed. `clientOrderId` seeded random and meaningless. |
+| 7 | Join key | `(symbol, accountId, clientOrderId)` |
+| 8 | Difficulty check | Single-feature AUC must not exceed 0.95 (acceptance criterion 5): pooled AUC per split is the formal measure, per-day AUC is only a warning. |

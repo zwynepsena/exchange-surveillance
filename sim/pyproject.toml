@@ -1,7 +1,7 @@
 [project]
 name = "marketsim"
 version = "0.1.0"
-description = "B2: etiketli piyasa simülasyonu (Kafka üzerinden Java eşleştirme motoruna lockstep)"
+description = "B2: labelled market simulator (lockstep against the Java matching engine over Kafka)"
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "confluent-kafka>=2.6",
@@ -22,4 +22,4 @@ build-backend = "hatchling.build"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-markers = ["kafka: Kafka + çalışan EngineApp gerektirir (KAFKA_BOOTSTRAP)"]
+markers = ["kafka: needs Kafka and a running EngineApp (MARKETSIM_KAFKA)"]

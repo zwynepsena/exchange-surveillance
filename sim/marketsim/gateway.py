@@ -1,15 +1,15 @@
 """
-Motora bağlantı. Simülatör bir tick'in komutlarını verir, o komutların ürettiği BÜTÜN olayları geri alır
-(lockstep, SIMULATION.md §1).
+Connection to the engine. The simulator hands over one tick's commands and gets back ALL the events those commands
+produced (lockstep, SIMULATION.md §1).
 
-Bir tick'in ne zaman bittiği olay akışından kesin olarak çıkarılır; ek "bariyer" mesajı gerekmez. Motor
-komutları sırayla işler ve her komutun SON olayı tanınabilir:
-  NewOrder: OrderRejected                                  | reddedildi
-            son TradeExecuted (taker tamamen doldu)        |
-            OrderRested                                    | kalanı deftere girdi
+When a tick is finished is worked out exactly from the event stream; no extra "barrier" message is needed. The
+engine processes commands in order, and the LAST event of each command is recognisable:
+  NewOrder: OrderRejected                                  | rejected
+            the last TradeExecuted (taker fully filled)    |
+            OrderRested                                    | the remainder rested
             OrderCancelled(SELF_TRADE_PREVENTION / NO_LIQUIDITY)
   Cancel  : OrderCancelled(USER_REQUESTED) | CancelRejected
-Tick'in bütün komutları bittiğinde, onlara ait bütün olaylar alınmış demektir.
+Once all of a tick's commands are finished, all of their events have been received.
 """
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ EVENTS_TOPIC = "engine-events"
 
 
 class TickTracker:
-    """Bir tick'in komutlarından hangilerinin henüz bitmediğini izler."""
+    """Tracks which of a tick's commands are not finished yet."""
 
     def __init__(self, commands: list[dict]):
         self._new: dict[str, int] = {}        # clientOrderId → miktar (kabul/ret bekleniyor)
@@ -34,7 +34,7 @@ class TickTracker:
         for c in commands:
             if c["type"] == "NewOrder":
                 if c["clientOrderId"] in self._new:
-                    raise ValueError(f"Aynı tick'te tekrar eden clientOrderId: {c['clientOrderId']}")
+                    raise ValueError(f"clientOrderId repeated within a tick: {c['clientOrderId']}")
                 self._new[c["clientOrderId"]] = c["quantity"]
             else:
                 self._cancels[c["orderId"]] += 1
@@ -83,14 +83,14 @@ class Gateway(Protocol):
     symbol: str
 
     def execute(self, commands: list[dict]) -> list[dict]:
-        """Komutları sırayla motora verir, ürettikleri bütün olayları sırayla döndürür."""
+        """Feeds the commands to the engine in order and returns all the events they produced, in order."""
         ...
 
     def close(self) -> None: ...
 
 
 class LocalGateway:
-    """Python referans motoru. Yalnızca testler ve parametre ayarı için (bkz. engine_ref)."""
+    """The Python reference engine. Only for tests and parameter tuning (see engine_ref)."""
 
     def __init__(self, symbol: str):
         self.symbol = symbol
@@ -100,7 +100,7 @@ class LocalGateway:
         events: list[dict] = []
         for c in commands:
             if c["symbol"] != self.symbol:
-                raise ValueError(f"Komut başka sembol için: {c['symbol']}")
+                raise ValueError(f"Command is for another symbol: {c['symbol']}")
             messages.check_ints(c)
             events.extend(self.engine.handle(c))
         return events
@@ -111,11 +111,12 @@ class LocalGateway:
 
 class KafkaGateway:
     """
-    Gerçek yol: komutlar "orders"a (key = sembol), olaylar "engine-events"ten. Java motoru (EngineApp) çalışıyor olmalı.
+    The real path: commands to "orders" (key = symbol), events from "engine-events". The Java engine (EngineApp)
+    must be running.
 
-    Producer: key HER ZAMAN sembol (motorun sembol başına determinizmi buna dayanır; motor başka partition'da
-    görünen sembolde durur) ve enable.idempotence=true (yeniden denemede komut çiftlenmez, sırası bozulmaz).
-    Consumer: engine-events'in sonuna konumlanır; yalnızca bu sembolün olaylarını alır.
+    Producer: the key is ALWAYS the symbol (the engine's per-symbol determinism relies on it; the engine stops if a
+    symbol shows up on another partition) and enable.idempotence=true (retries never duplicate or reorder commands).
+    Consumer: starts at the end of engine-events and only takes this symbol's events.
     """
 
     def __init__(self, bootstrap: str, symbol: str, timeout_s: float = 30.0):
@@ -125,7 +126,7 @@ class KafkaGateway:
         self._key = symbol.encode()
         self._timeout_s = timeout_s
         self._delivery_error: Exception | None = None
-        self.offsets: list[tuple[int, int]] = []   # dönen her olayın (partition, offset)'i, sırayla
+        self.offsets: list[tuple[int, int]] = []   # (partition, offset) of every returned event, in order
         self._producer = Producer({
             "bootstrap.servers": bootstrap,
             "enable.idempotence": True,
@@ -134,7 +135,7 @@ class KafkaGateway:
         })
         self._consumer = Consumer({
             "bootstrap.servers": bootstrap,
-            "group.id": f"marketsim-{symbol}",   # commit edilmez; yalnızca istemci şartı
+            "group.id": f"marketsim-{symbol}",   # never committed; only required by the client
             "enable.auto.commit": False,
             "fetch.wait.max.ms": 5,
             "fetch.min.bytes": 1,
@@ -142,8 +143,8 @@ class KafkaGateway:
         md = self._consumer.list_topics(EVENTS_TOPIC, timeout=10)
         topic = md.topics.get(EVENTS_TOPIC)
         if topic is None or topic.error is not None:
-            raise RuntimeError(f"{EVENTS_TOPIC} topic'i yok. Önce: docker compose up -d")
-        # Bitiş offset'lerini AÇIKÇA alıp oradan başla: OFFSET_END tembel çözülür, ilk olaylar kaçabilirdi.
+            raise RuntimeError(f"Topic {EVENTS_TOPIC} does not exist. First run: docker compose up -d")
+        # Fetch the end offsets EXPLICITLY and start there: OFFSET_END is resolved lazily and the first events could be missed.
         assignment = []
         for p in sorted(topic.partitions):
             _, high = self._consumer.get_watermark_offsets(TopicPartition(EVENTS_TOPIC, p), timeout=10)
@@ -152,34 +153,34 @@ class KafkaGateway:
 
     def _on_delivery(self, err, msg) -> None:
         if err is not None and self._delivery_error is None:
-            self._delivery_error = RuntimeError(f"Komut yazılamadı: {err}")
+            self._delivery_error = RuntimeError(f"Failed to write command: {err}")
 
     def execute(self, commands: list[dict]) -> list[dict]:
         tracker = TickTracker(commands)
         for c in commands:
             if c["symbol"] != self.symbol:
-                raise ValueError(f"Komut başka sembol için: {c['symbol']}")
+                raise ValueError(f"Command is for another symbol: {c['symbol']}")
             self._producer.produce(ORDERS_TOPIC, key=self._key, value=messages.encode(c),
                                    on_delivery=self._on_delivery)
         remaining = self._producer.flush(self._timeout_s)
         if remaining or self._delivery_error is not None:
-            raise self._delivery_error or RuntimeError(f"{remaining} komut gönderilemedi")
+            raise self._delivery_error or RuntimeError(f"{remaining} commands could not be sent")
 
         events: list[dict] = []
         deadline = time.monotonic() + self._timeout_s
         while not tracker.done:
             if time.monotonic() > deadline:
                 raise TimeoutError(
-                    f"{self.symbol}: {tracker.open} komutun sonucu {self._timeout_s} sn içinde gelmedi. "
-                    "EngineApp çalışıyor mu? (mvn -q compile exec:exec)")
-            # poll ilk mesajda döner; consume(timeout=0) gelmiş olanları beklemeden toplar.
-            # (consume(n, timeout) ise n mesaj gelmedikçe timeout'un tamamını bekler: tick başına +50 ms.)
+                    f"{self.symbol}: no result for {tracker.open} commands within {self._timeout_s} s. "
+                    "Is EngineApp running? (mvn -q compile exec:exec)")
+            # poll returns on the first message; consume(timeout=0) collects what has arrived without waiting.
+            # (consume(n, timeout) waits the full timeout unless n messages arrive: +50 ms per tick.)
             first = self._consumer.poll(0.05)
             if first is None:
                 continue
             for m in [first, *self._consumer.consume(num_messages=1000, timeout=0)]:
                 if m.error() is not None:
-                    raise RuntimeError(f"engine-events okunamadı: {m.error()}")
+                    raise RuntimeError(f"Failed to read engine-events: {m.error()}")
                 if m.key() != self._key:
                     continue
                 e = messages.decode(m.value())

@@ -1,5 +1,5 @@
 """
-Etiketler: Parquet, Kafka'ya GİTMEZ (SIMULATION.md §5). Gün başına bir dosya; her klasör tek tablo olarak okunur:
+Labels: Parquet, NEVER sent to Kafka (SIMULATION.md §5). One file per day; each folder reads as one table:
     pyarrow.dataset.dataset("data/sim/labels/orders_labels").to_table()
 """
 from __future__ import annotations

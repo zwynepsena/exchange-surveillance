@@ -12,49 +12,49 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
 /**
- * Komutları ve olayları JSON'a çevirir / JSON'dan okur. PLAN, Karar 10'u uygular:
- *   1. Fiyat ve miktar her zaman JSON tam sayısıdır. 100.0, 1.5 ve "100" REDDEDİLİR
- *      (Jackson varsayılan olarak 1.5'i sessizce 1 yapar; bu sınıf o yolu kullanmaz).
- *   2. Her mesajda "type" alanı var: komutlarda "NewOrder" / "Cancel", olaylarda record adı ("TradeExecuted").
- *   3. Her mesajda "v": 1 var. Başka sürümdeki mesaj reddedilir.
- *   4. Her mesajda "symbol" var; Kafka key'i de aynı semboldür.
- * Emir türü (LIMIT/MARKET), "type" ile çakışmasın diye "orderType" adıyla yazılır.
+ * Converts commands and events to and from JSON. Implements PLAN.md, decision 10:
+ *   1. Price and quantity are always JSON integers. 100.0, 1.5 and "100" are REJECTED
+ *      (by default Jackson silently turns 1.5 into 1; this class does not use that path).
+ *   2. Every message has a "type" field: "NewOrder" / "Cancel" for commands, the record name for events ("TradeExecuted").
+ *   3. Every message has "v": 1. A message with any other version is rejected.
+ *   4. Every message has "symbol"; the Kafka key is the same symbol.
+ * The order type (LIMIT/MARKET) is written as "orderType" so it does not clash with "type".
  *
- * Komut örnekleri:
+ * Command examples:
  *   {"v":1,"type":"NewOrder","symbol":"BTC-TRY","timestamp":1700000000000,
  *    "accountId":1,"clientOrderId":"sim-42","side":"BUY","orderType":"LIMIT","price":10000000,"quantity":5}
  *   {"v":1,"type":"Cancel","symbol":"BTC-TRY","timestamp":1700000000500,"orderId":1}
- * MARKET emirde "price" yazılmayabilir (0 sayılır).
- * "clientOrderId" zorunlu: boş olmayan, en fazla MAX_CLIENT_ORDER_ID_LENGTH karakterlik metin (PLAN, Karar 13).
- * OrderAccepted ve OrderRejected olayları da "clientOrderId" taşır.
+ * A MARKET order may omit "price" (treated as 0).
+ * "clientOrderId" is required: non-blank text of at most MAX_CLIENT_ORDER_ID_LENGTH characters (PLAN.md, decision 13).
+ * OrderAccepted and OrderRejected events carry "clientOrderId" too.
  *
- * Bu sınıf yalnızca BİÇİMİ kontrol eder. İş kuralları (ör. miktar <= 0) motorda kalır;
- * motor onlara OrderRejected ile cevap verir.
+ * This class checks FORMAT only. Business rules (e.g. quantity <= 0) stay in the engine,
+ * which answers them with OrderRejected.
  */
 public final class JsonCodec {
 
     public static final int VERSION = 1;
 
-    /** Motor kabul edilen id'leri tüm zamanlar için bellekte tutar; bu yüzden uzunluk sınırlı. */
+    /** The engine keeps accepted ids in memory for all time, so their length is limited. */
     public static final int MAX_CLIENT_ORDER_ID_LENGTH = 64;
 
     private final ObjectMapper mapper = new ObjectMapper();
 
-    // ------------------------------------------------------------------ komutlar
+    // ------------------------------------------------------------------ commands
 
     public InboundCommand decodeCommand(String json) {
         JsonNode root;
         try {
             root = mapper.readTree(json);
         } catch (JsonProcessingException e) {
-            throw new CommandFormatException("Geçersiz JSON: " + e.getOriginalMessage(), e);
+            throw new CommandFormatException("Invalid JSON: " + e.getOriginalMessage(), e);
         }
         if (root == null || !root.isObject()) {
-            throw new CommandFormatException("Mesaj bir JSON nesnesi olmalı");
+            throw new CommandFormatException("The message must be a JSON object");
         }
         long v = requireLong(root, "v");
         if (v != VERSION) {
-            throw new CommandFormatException("Desteklenmeyen sürüm: v=" + v);
+            throw new CommandFormatException("Unsupported version: v=" + v);
         }
         String symbol = requireText(root, "symbol");
         String type = requireText(root, "type");
@@ -73,7 +73,7 @@ public final class JsonCodec {
                         requireLong(root, "quantity"));
             }
             case "Cancel" -> new CancelCommand(timestamp, requireLong(root, "orderId"));
-            default -> throw new CommandFormatException("Bilinmeyen komut türü: " + type);
+            default -> throw new CommandFormatException("Unknown command type: " + type);
         };
         return new InboundCommand(symbol, command);
     }
@@ -97,7 +97,7 @@ public final class JsonCodec {
         return n.toString();
     }
 
-    // ------------------------------------------------------------------ olaylar
+    // ------------------------------------------------------------------ events
 
     public String encodeEvent(EngineEvent event) {
         ObjectNode n = header(event.getClass().getSimpleName(), event.symbol(), event.timestamp());
@@ -147,7 +147,7 @@ public final class JsonCodec {
         return n.toString();
     }
 
-    // ------------------------------------------------------------------ yardımcılar
+    // ------------------------------------------------------------------ helpers
 
     private ObjectNode header(String type, String symbol, long timestamp) {
         ObjectNode n = mapper.createObjectNode();
@@ -161,16 +161,16 @@ public final class JsonCodec {
     private static JsonNode require(JsonNode root, String field) {
         JsonNode node = root.get(field);
         if (node == null || node.isNull()) {
-            throw new CommandFormatException("Eksik alan: " + field);
+            throw new CommandFormatException("Missing field: " + field);
         }
         return node;
     }
 
-    /** Yalnızca long'a sığan JSON tam sayısını kabul eder. 100.0 / 1.5 / "100" reddedilir. */
+    /** Accepts only a JSON integer that fits in a long. 100.0 / 1.5 / "100" are rejected. */
     private static long requireLong(JsonNode root, String field) {
         JsonNode node = require(root, field);
         if (!node.isIntegralNumber() || !node.canConvertToLong()) {
-            throw new CommandFormatException("'" + field + "' tam sayı olmalı, gelen: " + node);
+            throw new CommandFormatException("'" + field + "' must be an integer, got: " + node);
         }
         return node.longValue();
     }
@@ -178,7 +178,7 @@ public final class JsonCodec {
     private static String requireText(JsonNode root, String field) {
         JsonNode node = require(root, field);
         if (!node.isTextual() || node.textValue().isBlank()) {
-            throw new CommandFormatException("'" + field + "' boş olmayan bir metin olmalı, gelen: " + node);
+            throw new CommandFormatException("'" + field + "' must be non-blank text, got: " + node);
         }
         return node.textValue();
     }
@@ -186,8 +186,8 @@ public final class JsonCodec {
     private static String requireClientOrderId(JsonNode root) {
         String id = requireText(root, "clientOrderId");
         if (id.length() > MAX_CLIENT_ORDER_ID_LENGTH) {
-            throw new CommandFormatException("'clientOrderId' en fazla " + MAX_CLIENT_ORDER_ID_LENGTH
-                    + " karakter olabilir, gelen: " + id.length());
+            throw new CommandFormatException("'clientOrderId' may have at most " + MAX_CLIENT_ORDER_ID_LENGTH
+                    + " characters, got: " + id.length());
         }
         return id;
     }
@@ -197,7 +197,7 @@ public final class JsonCodec {
         try {
             return Enum.valueOf(type, text);
         } catch (IllegalArgumentException e) {
-            throw new CommandFormatException("Geçersiz '" + field + "' değeri: " + text);
+            throw new CommandFormatException("Invalid '" + field + "' value: " + text);
         }
     }
 }

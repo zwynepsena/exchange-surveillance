@@ -1,13 +1,13 @@
 """
-Java MatchingEngine'in Python'daki referans kopyası. YALNIZCA testler ve hızlı parametre ayarı için.
+A Python reference copy of the Java MatchingEngine. ONLY for tests and fast parameter tuning.
 
-Asıl veri her zaman Kafka üzerinden Java motorundan gelir. Bu sınıf, Kafka ve motor çalışmadan bir günü
-saniyeler içinde üretip simülasyon parametrelerini ayarlamamızı sağlar. İki motorun aynı komutlara aynı
-olayları ürettiği Kafka testinde (tests/test_kafka.py) sınanır; fark çıkarsa bu kopya yanlıştır.
+Real data always comes from the Java engine over Kafka. This class lets us generate a day in seconds, without
+Kafka or the engine running, to tune the simulation's parameters. The Kafka test (tests/test_kafka.py) checks
+that both engines produce the same events for the same commands; if they differ, this copy is wrong.
 
-Kurallar (Java ile aynı): fiyat-zaman önceliği, işlem fiyatı = maker'ın fiyatı, doğrulama sırası
-miktar → fiyat → kopya clientOrderId, reddedilen emir de orderId tüketir ama sequence tüketmez,
-self-trade'de o ana kadarki işlemler geçerli ve taker'ın kalanı iptal edilir.
+Rules (same as Java): price-time priority, trade price = the maker's price, validation order
+quantity → price → duplicate clientOrderId, a rejected order uses an orderId but no sequence number,
+on a self-trade the trades so far stand and the taker's remainder is cancelled.
 """
 from __future__ import annotations
 
@@ -37,17 +37,17 @@ class ReferenceEngine:
         self._next_sequence = 1
         self._seen: set[tuple[int, str]] = set()
         self._levels: dict[str, dict[int, deque]] = {BUY: {}, SELL: {}}
-        self._prices: dict[str, list[int]] = {BUY: [], SELL: []}   # artan sırada
+        self._prices: dict[str, list[int]] = {BUY: [], SELL: []}   # ascending
         self._resting: dict[int, _Order] = {}
 
-    # ------------------------------------------------------------------ olay yardımcıları
+    # ------------------------------------------------------------------ event helpers
 
     def _event(self, etype: str, ts: int, **fields) -> dict:
         e = {"v": VERSION, "type": etype, "symbol": self.symbol, "timestamp": ts}
         e.update(fields)
         return e
 
-    # ------------------------------------------------------------------ defter
+    # ------------------------------------------------------------------ book
 
     def _best_price(self, side: str):
         prices = self._prices[side]
@@ -69,7 +69,7 @@ class ReferenceEngine:
             prices = self._prices[side]
             prices.pop(bisect.bisect_left(prices, price))
 
-    # ------------------------------------------------------------------ komutlar
+    # ------------------------------------------------------------------ commands
 
     def handle(self, cmd: dict) -> list[dict]:
         if cmd["type"] == "NewOrder":
