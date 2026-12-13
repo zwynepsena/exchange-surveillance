@@ -235,6 +235,50 @@ class KafkaCommandConsumerTest {
         assertEquals(List.of(SYM2, SYM), producer.history().stream().map(ProducerRecord::key).toList());
     }
 
+    @Test
+    @DisplayName("Üretim döngüsü (EngineApp) filtresizdir: her sembolü işler, sabit group'u kullanır")
+    void engineAppLoopHandlesEverySymbol() {
+        loop = EngineApp.newLoop(consumer, producer);
+        loop.prepare();
+        send(SYM, NewOrderCommand.limit(1, 1, "a", SELL, 100, 1));
+        send(SYM2, NewOrderCommand.limit(2, 2, "b", SELL, 100, 1));
+        send("SIM-D001", NewOrderCommand.limit(3, 3, "c", SELL, 100, 1));
+
+        assertEquals(3, loop.pollOnce(Duration.ZERO));
+
+        assertEquals(0, loop.skippedCount(), "Hiçbir sembol atlanıp commit edilmemeli");
+        assertEquals(3, loop.symbolCount());
+        assertEquals("matching-engine", EngineApp.consumerProps("x:1").get("group.id"));
+    }
+
+    @Test
+    @DisplayName("KRİTİK: aynı sembol ikinci bir partition'da görünürse döngü commit etmeden durur")
+    void symbolOnSecondPartitionStops() {
+        sendTo(0, SYM, NewOrderCommand.limit(1, 1, "a", SELL, 100, 10));
+        loop.pollOnce(Duration.ZERO);
+        assertEquals(1, committedOffset(ORDERS_0));
+
+        sendTo(1, SYM2, NewOrderCommand.limit(2, 2, "b", SELL, 100, 10));   // başka sembol, p1: sorun yok
+        sendTo(1, SYM, NewOrderCommand.limit(3, 3, "c", BUY, 100, 10));     // BTC ama p1: yanlış key
+
+        IllegalStateException e = assertThrows(IllegalStateException.class, () -> loop.pollOnce(Duration.ZERO));
+        assertTrue(e.getMessage().contains(SYM), e.getMessage());
+        assertEquals(-1, committedOffset(ORDERS_1), "Hatalı tur commit edilmemeli");
+        assertEquals(1, loop.engine(SYM).book().orderCount(), "Yanlış partition'daki komut motora verilmemeli");
+    }
+
+    @Test
+    @DisplayName("Partition kontrolü replay sırasında da çalışır")
+    void symbolOnSecondPartitionStopsDuringReplay() {
+        sendTo(0, SYM, NewOrderCommand.limit(1, 1, "a", SELL, 100, 10));
+        sendTo(1, SYM, NewOrderCommand.limit(2, 2, "b", BUY, 100, 10));
+        consumer.commitSync(Map.of(ORDERS_0, new OffsetAndMetadata(1), ORDERS_1, new OffsetAndMetadata(1)));
+        startEngine();
+
+        assertThrows(IllegalStateException.class, () -> loop.pollOnce(Duration.ZERO));
+        assertTrue(producer.history().isEmpty());
+    }
+
     // ------------------------------------------------------------------ B2: çok partition'lı replay
 
     @Test

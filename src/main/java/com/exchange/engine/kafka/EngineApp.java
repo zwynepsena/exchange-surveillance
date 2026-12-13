@@ -9,21 +9,19 @@ import org.apache.kafka.common.serialization.StringSerializer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.util.Arrays;
 import java.util.Properties;
-import java.util.Set;
-import java.util.function.Predicate;
-import java.util.stream.Collectors;
 
 /**
  * Motoru Kafka'ya bağlı çalıştırır. Bir süreç = bir thread; her sembolün kendi motoru ve defteri var.
+ * Süreç "orders"taki BÜTÜN sembolleri işler. Sembol filtresi bilerek yok: aynı consumer group'ta farklı
+ * filtreli iki süreç, birbirinin sembollerini "atla + commit et" ile sessizce kaybederdi. Sembolleri
+ * süreçlere bölmek gerekirse bu, partition sahipliğiyle (subscribe + rebalance) yapılmalı, filtreyle değil.
  *
  *   docker compose up -d
  *   mvn -q compile exec:exec
  *
  * Ayarlar (ortam değişkeni):
  *   KAFKA_BOOTSTRAP : varsayılan localhost:9092
- *   ENGINE_SYMBOLS  : virgülle ayrılmış sembol listesi; boşsa (varsayılan) gelen bütün semboller
  *
  * Yeniden başlatma güvenli (K3): motor her açılışta "orders"ı en baştan replay eder, defter
  * kapanmadan önceki hâline birebir döner, daha önce yayınlanmış olaylar tekrar yazılmaz
@@ -37,18 +35,9 @@ public final class EngineApp {
 
     public static void main(String[] args) throws InterruptedException {
         String bootstrap = System.getenv().getOrDefault("KAFKA_BOOTSTRAP", "localhost:9092");
-        String symbolsEnv = System.getenv().getOrDefault("ENGINE_SYMBOLS", "").trim();
-        Set<String> symbols = Arrays.stream(symbolsEnv.split(","))
-                .map(String::trim).filter(s -> !s.isEmpty()).collect(Collectors.toSet());
-        Predicate<String> acceptsSymbol = symbols.isEmpty() ? s -> true : symbols::contains;
-        String symbolsLabel = symbols.isEmpty() ? "hepsi" : String.join(",", symbols);
-
         KafkaProducer<String, String> producer = new KafkaProducer<>(producerProps(bootstrap));
         KafkaConsumer<String, String> consumer = new KafkaConsumer<>(consumerProps(bootstrap));
-
-        JsonCodec codec = new JsonCodec();
-        KafkaEventPublisher publisher = new KafkaEventPublisher(producer, codec, Topics.ENGINE_EVENTS);
-        KafkaCommandConsumer loop = new KafkaCommandConsumer(consumer, publisher, codec, acceptsSymbol);
+        KafkaCommandConsumer loop = newLoop(consumer, producer);
 
         Thread mainThread = Thread.currentThread();
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
@@ -63,7 +52,7 @@ public final class EngineApp {
 
         try {
             loop.prepare();
-            log.info("Motor çalışıyor: semboller={}, kafka={}, {} → {}", symbolsLabel, bootstrap, Topics.ORDERS, Topics.ENGINE_EVENTS);
+            log.info("Motor çalışıyor: kafka={}, {} → {}", bootstrap, Topics.ORDERS, Topics.ENGINE_EVENTS);
             loop.run();
         } finally {
             consumer.close();
@@ -71,6 +60,16 @@ public final class EngineApp {
             log.info("Kapandı. Replay edilen: {}, atlanan mesaj: {}", loop.replayedCount(), loop.skippedCount());
         }
     }
+
+    /** Üretimdeki döngü: filtresiz, bütün semboller. */
+    static KafkaCommandConsumer newLoop(org.apache.kafka.clients.consumer.Consumer<String, String> consumer,
+                                        org.apache.kafka.clients.producer.Producer<String, String> producer) {
+        JsonCodec codec = new JsonCodec();
+        KafkaEventPublisher publisher = new KafkaEventPublisher(producer, codec, Topics.ENGINE_EVENTS);
+        return new KafkaCommandConsumer(consumer, publisher, codec);
+    }
+
+    static final String GROUP_ID = "matching-engine";
 
     static Properties producerProps(String bootstrap) {
         Properties p = new Properties();
@@ -87,7 +86,7 @@ public final class EngineApp {
     static Properties consumerProps(String bootstrap) {
         Properties p = new Properties();
         p.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrap);
-        p.put(ConsumerConfig.GROUP_ID_CONFIG, "matching-engine");
+        p.put(ConsumerConfig.GROUP_ID_CONFIG, GROUP_ID);
         p.put(ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class.getName());
         p.put(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class.getName());
         // Offset'i biz commit ediyoruz, olaylar yazıldıktan SONRA (KafkaCommandConsumer)

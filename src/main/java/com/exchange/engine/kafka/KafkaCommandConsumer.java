@@ -27,7 +27,11 @@ import java.util.function.Predicate;
  * ÇOK SEMBOL (B2, SIMULATION.md §4): her sembolün kendi MatchingEngine'i ve defteri vardır; bir sembolün ilk
  * komutu geldiğinde oluşturulur. Her motor yalnızca kendi sembolünün komutlarını, geliş sırasıyla görür
  * (aynı sembolün komutları key = sembol sayesinde hep aynı partition'dadır), bu yüzden determinizm korunur.
- * İsteğe bağlı sembol filtresiyle semboller birden fazla sürece bölünebilir; filtre dışı semboller atlanır.
+ *
+ * SEMBOL ↔ PARTITION: determinizm, bir sembolün bütün komutlarının TEK partition'dan, sırayla gelmesine dayanır
+ * (üretici key = sembol kullanmalı). Döngü her sembolün ilk görüldüğü partition'ı hatırlar; aynı sembol başka
+ * bir partition'da görünürse IllegalStateException ile DURUR (commit etmeden). İki partition arasındaki sıra
+ * tanımsız olduğundan böyle bir akışı işlemeye devam etmek, replay'de farklı defter üretebilirdi.
  *
  * Her poll turunda sıra (PLAN, kritik nokta 3):
  *   1. Gelen bütün komutları sırayla motora ver
@@ -65,6 +69,9 @@ public final class KafkaCommandConsumer implements Runnable {
     /** sembol → motor. Yalnızca get/computeIfAbsent; üzerinde iterasyonla karar verilmez (determinizm). */
     private final Map<String, MatchingEngine> engines = new HashMap<>();
 
+    /** sembol → komutlarının geldiği partition (ilk görüldüğü yer). */
+    private final Map<String, Integer> symbolPartition = new HashMap<>();
+
     /** partition → bu offset'ten ÖNCEKİ komutlar replay (olay yayınlanmaz). Boşsa replay yok. */
     private final Map<TopicPartition, Long> replayUntil = new HashMap<>();
 
@@ -77,8 +84,13 @@ public final class KafkaCommandConsumer implements Runnable {
         this(consumer, publisher, codec, symbol -> true);
     }
 
-    /** Yalnızca acceptsSymbol'ün kabul ettiği sembolleri işler; diğerleri atlanır. */
-    public KafkaCommandConsumer(Consumer<String, String> consumer, KafkaEventPublisher publisher, JsonCodec codec,
+    /**
+     * YALNIZCA TESTLER İÇİN: acceptsSymbol dışındaki semboller atlanır ve offset'leri commit edilir. Aynı
+     * consumer group'u paylaşan farklı filtreli süreçler birbirinin komutlarını kaybeder; bu yüzden üretimde
+     * (EngineApp) kullanılmaz. Testlerde paylaşılan Kafka container'ında her testi kendi sembolüne ve kendi
+     * group'una ayırmak için var.
+     */
+    KafkaCommandConsumer(Consumer<String, String> consumer, KafkaEventPublisher publisher, JsonCodec codec,
                                 Predicate<String> acceptsSymbol) {
         this.consumer = consumer;
         this.publisher = publisher;
@@ -226,6 +238,7 @@ public final class KafkaCommandConsumer implements Runnable {
             skip(record, "Sembol bu sürecin filtresi dışında: " + inbound.symbol(), replaying);
             return false;
         }
+        checkPartition(inbound.symbol(), record);
         MatchingEngine engine = engines.computeIfAbsent(inbound.symbol(),
                 symbol -> new MatchingEngine(symbol, new TreeMapOrderBook(), publisher));
         switch (inbound.command()) {
@@ -233,6 +246,15 @@ public final class KafkaCommandConsumer implements Runnable {
             case CancelCommand c -> engine.cancel(c);
         }
         return true;
+    }
+
+    private void checkPartition(String symbol, ConsumerRecord<String, String> record) {
+        Integer expected = symbolPartition.putIfAbsent(symbol, record.partition());
+        if (expected != null && expected != record.partition()) {
+            throw new IllegalStateException("Sembol " + symbol + " partition " + expected + "'de görülmüştü, şimdi "
+                    + record.partition() + "'de (offset " + record.offset() + "). Üretici key = sembol kullanmalı;"
+                    + " aksi hâlde sembolün komut sırası tanımsız olur.");
+        }
     }
 
     private void skip(ConsumerRecord<String, String> record, String reason, boolean replaying) {

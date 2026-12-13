@@ -123,7 +123,8 @@ Motor önceden tek bir sembol için çalışıyordu ve başka sembole ait komutl
 - `KafkaCommandConsumer`, bir sembolün ilk komutu geldiğinde o sembol için yeni bir `MatchingEngine` ve defter oluşturur.
 - Hepsi tek thread'de çalışır. Her motor yalnızca kendi sembolünün komutlarını, sırasıyla görür; bu yüzden determinizm korunur.
 - Consumer group adı sembolden bağımsızdır: `matching-engine`.
-- İsteğe bağlı bir sembol filtresi vardır (`ENGINE_SYMBOLS`, boşsa hepsi). Bununla semboller ileride birden fazla sürece bölünebilir.
+- **Sembol filtresi üretimde yok.** Aynı group'ta farklı filtreli iki süreç, birbirinin sembollerini "atla + commit et" ile sessizce kaybederdi. Süreç bütün sembolleri işler. Sembolleri süreçlere bölmek gerekirse bu, partition sahipliğiyle (subscribe + rebalance) yapılmalı. Filtre yalnızca testlerde, paylaşılan Kafka container'ında testleri birbirinden ayırmak için vardır (package-private).
+- **Sembol ↔ partition:** determinizm, bir sembolün bütün komutlarının tek partition'dan gelmesine dayanır, bu yüzden simülatör key = sembol kullanır (ve `enable.idempotence=true`). Motor her sembolün ilk görüldüğü partition'ı hatırlar. Aynı sembol başka bir partition'da görünürse commit etmeden durur.
 
 **Çok partition:** "Commit edilmiş offset'e kadar olayları yayınlama" kuralı ve "replay bitmeden commit etme" kuralı **her partition için ayrı** çalışır. Bir partition replay'i bitirmiş olabilir, diğeri bitirmemiş olabilir. Bunu ayrı bir test doğrular.
 
