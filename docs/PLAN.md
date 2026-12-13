@@ -56,13 +56,14 @@
 | 10 | Mesaj formatı | **JSON.** Kurallar: (1) fiyat ve miktar JSON’da da tam sayı (`10000000`, `10000000.0` değil; Python’da float’a çevrilmez), (2) her mesajda `"type"` alanı (`"TradeExecuted"` vb.), (3) her mesajda `"v": 1` (format sürümü), (4) Kafka key = sembol. Emir türü çakışmasın diye `OrderType` JSON’da `"orderType"` adıyla yazılır |
 | 11 | Partition | Şimdilik topic başına 1 partition (tek sembol). Key zaten sembol olduğu için çok sembole geçince partition sayısı artırılabilir |
 | 12 | Yeniden başlatma | Snapshot yok: motor her açılışta `orders`'ı baştan replay eder (deterministik → defter birebir döner). Bu yüzden `orders` hiç silinmez (`retention.ms=-1`). Bozuk (okunamayan) mesaj loglanıp atlanır ve offset'i commit edilir. Geçersiz emir (miktar 0 vb.) bozuk sayılmaz: motora gidip `OrderRejected` üretir. Dead-letter topic B2'de gerekirse eklenir |
+| 13 | `clientOrderId` | Her `NewOrder` komutunda **zorunlu** (boş olmayan metin, en fazla 64 karakter). `OrderAccepted` ve `OrderRejected` olayları da taşır; Python (B3) simülasyon etiketlerini motorun olaylarıyla bununla birleştirir. **Tekrar kontrolü hesap bazında, tüm zamanlar için:** aynı hesap + aynı id ikinci kez gelirse `DUPLICATE_CLIENT_ORDER_ID` ile reddedilir (ilk emir dolmuş ya da iptal edilmiş olsa da). **Id'yi yalnızca kabul edilen emir harcar:** geçersiz diye reddedilen emrin id'si düzeltilmiş emirde yeniden kullanılabilir. Böylece garanti şu: her (hesap, clientOrderId) için **en fazla bir `OrderAccepted`**. Kontrol sırası: miktar → fiyat → tekrar. Görülmüş id kümesi kaydedilmez, replay ile yeniden kurulur; üzerinde iterasyon yapılmaz (determinizm) |
 
 ## Hâlâ açık olan kararlar
 - (şu an açık karar yok)
 
 ---
 
-## Bölüm A — Java motoru çekirdeği (~1,5 hafta)
+## Bölüm A — Java motoru çekirdeği (~1,5 hafta) ✅ TAMAMLANDI
 
 ### A1 — Çekirdek ✅
 - [x] `TreeMapOrderBook`
@@ -76,7 +77,7 @@
 
 ---
 
-## Bölüm K — Kafka entegrasyonu (~1-1,5 hafta)
+## Bölüm K — Kafka entegrasyonu (~1-1,5 hafta) ✅ TAMAMLANDI
 
 ### K1 — Altyapı ✅
 - [x] `docker-compose.yml`: tek Kafka broker (KRaft modu, Zookeeper’sız) + Kafka UI (topic’leri tarayıcıdan görmek için)
@@ -88,13 +89,13 @@
 - [x] `KafkaCommandConsumer`: `orders`'tan okur, tek thread'de motora verir. Bozuk ya da başka sembole ait mesaj loglanıp atlanır
 - [x] Offset yönetimi: komutlar işlenir → olaylar `flush` edilir → **ancak sonra** offset commit edilir. Olay yazılamazsa commit edilmez
 - [x] Testcontainers ile gerçek Kafka'ya karşı entegrasyon testi (`KafkaPipelineIT`, `mvn verify`)
-- [x] `EngineApp` (`mvn -q compile exec:exec`). Daha önce çalışmışsa başlamayı reddeder: boş defterle devam etmek yanlış sonuç verir (K3 çözecek)
+- [x] `EngineApp` (`mvn -q compile exec:exec`). K2'de daha önce çalışmışsa başlamayı reddediyordu; K3'te yerini replay aldı
 
-### K3 — Dayanıklılık ✅ (idempotency hariç)
+### K3 — Dayanıklılık ✅
 - [x] ~~Snapshot~~ → yerine **baştan replay** (Karar 12). Snapshot yalnızca bir hızlandırma; Bölüm D'ye taşındı
 - [x] Açılışta `orders` en baştan okunur. Commit edilmiş offset'e kadar olaylar yayınlanmaz; replay bitene kadar offset commit edilmez (geriye gitmesin)
 - [x] **Çökme testi** (`KafkaCrashRecoveryIT`): 600 rastgele komut, rastgele anda ölüm, iki tür: commit'ten sonra ve flush ile commit arasında. Defter birebir aynı. Olaylar ya birebir aynı ya da yalnızca commit edilemeyen turun olayları birebir tekrar. Kod bilerek bozularak testin hatayı yakaladığı doğrulandı
-- [ ] **Açık karar:** aynı komut Kafka'ya iki kez gelirse (Python tarafı yeniden denerse) ne olacak? `clientOrderId` ile idempotency → JSON formatı değişir
+- [x] **Idempotency:** `clientOrderId` (Karar 13). Aynı komut iki kez gelirse (Python tarafı yeniden denerse) ikincisi `DUPLICATE_CLIENT_ORDER_ID` ile reddedilir; yeniden başlatmadan sonra da. Testler: motor (6), Kafka replay (1), rastgele testte %5 tekrar gönderim, çökme testinde %5 tekrar gönderim. Kod bilerek bozularak testlerin yakaladığı doğrulandı
 - Mülakat konusu: "exactly-once" ne demek? Bizde defterin durumu, replay sayesinde her komutu tam bir kez yansıtır. Olaylar ise at-least-once yayınlanır, ama tekrarlar birebir aynıdır (deterministik motor) ve okuyan taraf onları ayıklayabilir
 
 ---

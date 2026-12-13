@@ -8,7 +8,9 @@ import com.exchange.engine.model.Order;
 import com.exchange.engine.model.OrderType;
 import com.exchange.engine.model.Side;
 
+import java.util.HashSet;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * Eşleştirme motoru. Tek bir sembol (ör. BTC/TRY) için çalışır.
@@ -34,6 +36,16 @@ public final class MatchingEngine {
     private long nextTradeId = 1;
     private long nextSequence = 1;
 
+    /**
+     * Kabul edilmiş (accountId, clientOrderId) çiftleri: tüm zamanlar (PLAN, Karar 13).
+     * Yalnızca contains/add yapılır, ÜZERİNDE İTERASYON YAPILMAZ: HashSet sırası determinizmi etkilemez.
+     * Ayrıca kaydedilmez; replay sırasında aynı komutlarla aynı küme yeniden oluşur.
+     */
+    private final Set<ClientOrderKey> acceptedClientOrderIds = new HashSet<>();
+
+    private record ClientOrderKey(long accountId, String clientOrderId) {
+    }
+
     public MatchingEngine(String symbol, OrderBook book, EventListener listener) {
         this.symbol = Objects.requireNonNull(symbol, "symbol");
         this.book = Objects.requireNonNull(book, "book");
@@ -53,6 +65,8 @@ public final class MatchingEngine {
      *
      * Üretilen olaylar, SIRASIYLA (hepsi cmd.timestamp() ile damgalanır):
      *   Geçersizse: OrderRejected                                  (başka hiçbir şey olmaz)
+     *     sıra: INVALID_QUANTITY → INVALID_PRICE → DUPLICATE_CLIENT_ORDER_ID
+     *     reddedilen emir sequence tüketmez ve clientOrderId'yi HARCAMAZ (tekrar kullanılabilir)
      *   Geçerliyse: OrderAccepted
      *               → her eşleşme için TradeExecuted
      *               → self-trade'e takıldıysa:  OrderCancelled(SELF_TRADE_PREVENTION) (deftere EKLENMEZ)
@@ -65,19 +79,27 @@ public final class MatchingEngine {
 
         // 1 - Doğrulama. Reddedilen emir sequence tüketmez, deftere dokunmaz.
         if (cmd.quantity() <= 0) {
-            listener.onEvent(new OrderRejected(symbol, ts, orderId, cmd.accountId(), RejectReason.INVALID_QUANTITY));
+            listener.onEvent(new OrderRejected(symbol, ts, orderId, cmd.accountId(), cmd.clientOrderId(), RejectReason.INVALID_QUANTITY));
             return orderId;
         }
         if (cmd.type() == OrderType.LIMIT && cmd.price() <= 0) {
-            listener.onEvent(new OrderRejected(symbol, ts, orderId, cmd.accountId(), RejectReason.INVALID_PRICE));
+            listener.onEvent(new OrderRejected(symbol, ts, orderId, cmd.accountId(), cmd.clientOrderId(), RejectReason.INVALID_PRICE));
+            return orderId;
+        }
+
+        ClientOrderKey key = new ClientOrderKey(cmd.accountId(), cmd.clientOrderId());
+        if (acceptedClientOrderIds.contains(key)) {
+            listener.onEvent(new OrderRejected(symbol, ts, orderId, cmd.accountId(), cmd.clientOrderId(),
+                    RejectReason.DUPLICATE_CLIENT_ORDER_ID));
             return orderId;
         }
 
         // 2 - Kabul
+        acceptedClientOrderIds.add(key);
         long price = cmd.type() == OrderType.MARKET ? 0L : cmd.price();
         Order order = new Order(orderId, cmd.accountId(), cmd.side(), cmd.type(),
                 price, cmd.quantity(), nextSequence++);
-        listener.onEvent(new OrderAccepted(symbol, ts, orderId, order.accountId(), order.side(), order.type(),
+        listener.onEvent(new OrderAccepted(symbol, ts, orderId, order.accountId(), cmd.clientOrderId(), order.side(), order.type(),
                 order.price(), order.originalQuantity(), order.sequence()));
 
         // 3 - Eşleştirme

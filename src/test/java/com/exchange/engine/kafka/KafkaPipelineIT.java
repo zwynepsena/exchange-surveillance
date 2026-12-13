@@ -62,8 +62,8 @@ class KafkaPipelineIT {
 
         // 1. Dışarıdan (ileride Python simülasyonu) komut gönder
         try (var p = new KafkaProducer<String, String>(EngineApp.producerProps(bootstrap))) {
-            p.send(new ProducerRecord<>(Topics.ORDERS, SYM, codec.encodeCommand(SYM, NewOrderCommand.limit(1_000, 1, SELL, 10_000_000, 10))));
-            p.send(new ProducerRecord<>(Topics.ORDERS, SYM, codec.encodeCommand(SYM, NewOrderCommand.limit(2_000, 2, BUY, 10_000_000, 4))));
+            p.send(new ProducerRecord<>(Topics.ORDERS, SYM, codec.encodeCommand(SYM, NewOrderCommand.limit(1_000, 1, "o1", SELL, 10_000_000, 10))));
+            p.send(new ProducerRecord<>(Topics.ORDERS, SYM, codec.encodeCommand(SYM, NewOrderCommand.limit(2_000, 2, "o2", BUY, 10_000_000, 4))));
             p.send(new ProducerRecord<>(Topics.ORDERS, SYM, "{\"bozuk\": true}"));
             p.send(new ProducerRecord<>(Topics.ORDERS, SYM, codec.encodeCommand(SYM, new CancelCommand(3_000, 1))));
         }

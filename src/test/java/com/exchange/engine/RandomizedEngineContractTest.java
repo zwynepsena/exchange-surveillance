@@ -42,6 +42,9 @@ public abstract class RandomizedEngineContractTest {
         Random rnd = new Random(seed);
         Map<Long, Ledger> ledgers = new HashMap<>();
         List<Long> knownIds = new ArrayList<>();
+        List<long[]> sentOrders = new ArrayList<>();   // {accountId, adım}; clientOrderId = "r" + adım
+        Set<String> acceptedKeys = new HashSet<>();     // kabul edilmiş "hesap|clientOrderId"
+        int[] duplicatesRejected = {0};
 
         OrderBook book = newBook();
         long[] now = {0};
@@ -53,6 +56,8 @@ public abstract class RandomizedEngineContractTest {
                     Ledger l = new Ledger();
                     l.original = a.quantity(); l.type = a.type(); l.side = a.side(); l.limitPrice = a.price(); l.accountId = a.accountId();
                     assertNull(ledgers.put(a.orderId(), l), "Aynı orderId iki kez kabul edildi");
+                    assertTrue(acceptedKeys.add(a.accountId() + "|" + a.clientOrderId()),
+                            "Aynı (hesap, clientOrderId) iki kez kabul edildi: " + a);
                 }
                 case TradeExecuted t -> {
                     assertTrue(t.quantity() > 0, "Sıfır miktarlı işlem");
@@ -71,7 +76,13 @@ public abstract class RandomizedEngineContractTest {
                 }
                 case OrderCancelled c -> ledgers.get(c.orderId()).cancelled += c.cancelledQuantity();
                 case OrderRested r -> assertEquals(OrderType.LIMIT, ledgers.get(r.orderId()).type, "MARKET emir deftere yazıldı");
-                case OrderRejected r -> { }
+                case OrderRejected r -> {
+                    if (r.reason() == RejectReason.DUPLICATE_CLIENT_ORDER_ID) {
+                        assertTrue(acceptedKeys.contains(r.accountId() + "|" + r.clientOrderId()),
+                                "Daha önce kabul edilmemiş id DUPLICATE ile reddedildi: " + r);
+                        duplicatesRejected[0]++;
+                    }
+                }
                 case CancelRejected r -> { }
             }
         });
@@ -85,19 +96,32 @@ public abstract class RandomizedEngineContractTest {
             } else if (dice < 30) {
                 // %10 piyasa emri
                 Side side = rnd.nextBoolean() ? Side.BUY : Side.SELL;
-                knownIds.add(engine.submit(NewOrderCommand.market(now[0], rnd.nextInt(10), side, 1 + rnd.nextInt(50))));
+                long acc = rnd.nextInt(10);
+                sentOrders.add(new long[]{acc, step});
+                knownIds.add(engine.submit(NewOrderCommand.market(now[0], acc, "r" + step, side, 1 + rnd.nextInt(50))));
             } else if (dice < 32) {
-                // %2 geçersiz emir
-                knownIds.add(engine.submit(NewOrderCommand.limit(now[0], 1, Side.BUY, rnd.nextInt(2) - 1, rnd.nextInt(3) - 1)));
+                // %2 geçersiz emir (id'si harcanmaz: sonra aynı id ile gelen geçerli emir kabul edilmeli)
+                sentOrders.add(new long[]{1, step});
+                knownIds.add(engine.submit(NewOrderCommand.limit(now[0], 1, "r" + step, Side.BUY, rnd.nextInt(2) - 1, rnd.nextInt(3) - 1)));
+            } else if (dice < 37 && !sentOrders.isEmpty()) {
+                // %5 daha önce gönderilmiş (hesap, clientOrderId) ile yeniden gönderim (ör. ağ hatası sonrası)
+                long[] prev = sentOrders.get(rnd.nextInt(sentOrders.size()));
+                Side side = rnd.nextBoolean() ? Side.BUY : Side.SELL;
+                knownIds.add(engine.submit(NewOrderCommand.limit(now[0], prev[0], "r" + prev[1], side,
+                        90 + rnd.nextInt(21), 1 + rnd.nextInt(50))));
             } else {
                 // geri kalanı: 90-110 arası fiyatlarla limit emir
                 Side side = rnd.nextBoolean() ? Side.BUY : Side.SELL;
                 long price = 90 + rnd.nextInt(21);
-                knownIds.add(engine.submit(NewOrderCommand.limit(now[0], rnd.nextInt(10), side, price, 1 + rnd.nextInt(50))));
+                long acc = rnd.nextInt(10);
+                sentOrders.add(new long[]{acc, step});
+                knownIds.add(engine.submit(NewOrderCommand.limit(now[0], acc, "r" + step, side, price, 1 + rnd.nextInt(50))));
             }
 
             BookInvariants.check(book);
         }
+
+        assertTrue(duplicatesRejected[0] > 0, "Senaryo tekrar gönderim içermiyor; test boşuna yeşil olur");
 
         // Miktar korunumu: her emir için original = filled + cancelled + defterde kalan
         for (var e : ledgers.entrySet()) {

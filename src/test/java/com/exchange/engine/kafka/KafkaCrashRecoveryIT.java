@@ -124,6 +124,8 @@ class KafkaCrashRecoveryIT {
             }
             eventsPerCommand.add(expectedEvents.size() - before);
         }
+        assertTrue(expectedEvents.stream().anyMatch(e -> e.contains("DUPLICATE_CLIENT_ORDER_ID")),
+                "Senaryo tekrar gönderim içermeli (görülmüş id kümesinin replay ile kurulduğunu sınamak için)");
 
         // Komutları Kafka'ya yaz (ileride Python simülasyonu bunu yapacak)
         long startOffset;
@@ -216,24 +218,36 @@ class KafkaCrashRecoveryIT {
         return p;
     }
 
-    /** RandomizedEngineContractTest'e benzer, seed'li komut dizisi. Zaman = adım × 1000 ms. */
+    /**
+     * RandomizedEngineContractTest'e benzer, seed'li komut dizisi. Zaman = adım × 1000 ms.
+     * %5'i daha önce gönderilmiş bir emrin kopyası (aynı hesap + clientOrderId): çökmeden sonra da
+     * reddedilmeleri gerekir, yani görülmüş id kümesi replay ile doğru kurulmalı.
+     */
     static List<EngineCommand> randomCommands(long seed) {
         Random rnd = new Random(seed);
         List<EngineCommand> out = new ArrayList<>();
+        List<NewOrderCommand> sent = new ArrayList<>();
         long nextOrderId = 1;
         for (int step = 0; step < COMMANDS; step++) {
             long ts = 1_000L * step;
             int dice = rnd.nextInt(100);
             Side side = rnd.nextBoolean() ? Side.BUY : Side.SELL;
+            long acc = rnd.nextInt(10);
+            NewOrderCommand order;
             if (dice < 20 && nextOrderId > 1) {
                 out.add(new CancelCommand(ts, 1 + rnd.nextInt((int) (nextOrderId - 1))));
-            } else if (dice < 30) {
-                out.add(NewOrderCommand.market(ts, rnd.nextInt(10), side, 1 + rnd.nextInt(50)));
-                nextOrderId++;
+                continue;
+            } else if (dice < 25 && !sent.isEmpty()) {
+                NewOrderCommand prev = sent.get(rnd.nextInt(sent.size()));
+                order = NewOrderCommand.limit(ts, prev.accountId(), prev.clientOrderId(), side, 90 + rnd.nextInt(21), 1 + rnd.nextInt(50));
+            } else if (dice < 35) {
+                order = NewOrderCommand.market(ts, acc, "g" + step, side, 1 + rnd.nextInt(50));
             } else {
-                out.add(NewOrderCommand.limit(ts, rnd.nextInt(10), side, 90 + rnd.nextInt(21), 1 + rnd.nextInt(50)));
-                nextOrderId++;
+                order = NewOrderCommand.limit(ts, acc, "g" + step, side, 90 + rnd.nextInt(21), 1 + rnd.nextInt(50));
             }
+            out.add(order);
+            sent.add(order);
+            nextOrderId++;
         }
         return out;
     }

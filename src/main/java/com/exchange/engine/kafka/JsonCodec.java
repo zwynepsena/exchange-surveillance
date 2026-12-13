@@ -22,9 +22,11 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
  *
  * Komut örnekleri:
  *   {"v":1,"type":"NewOrder","symbol":"BTC-TRY","timestamp":1700000000000,
- *    "accountId":1,"side":"BUY","orderType":"LIMIT","price":10000000,"quantity":5}
+ *    "accountId":1,"clientOrderId":"sim-42","side":"BUY","orderType":"LIMIT","price":10000000,"quantity":5}
  *   {"v":1,"type":"Cancel","symbol":"BTC-TRY","timestamp":1700000000500,"orderId":1}
  * MARKET emirde "price" yazılmayabilir (0 sayılır).
+ * "clientOrderId" zorunlu: boş olmayan, en fazla MAX_CLIENT_ORDER_ID_LENGTH karakterlik metin (PLAN, Karar 13).
+ * OrderAccepted ve OrderRejected olayları da "clientOrderId" taşır.
  *
  * Bu sınıf yalnızca BİÇİMİ kontrol eder. İş kuralları (ör. miktar <= 0) motorda kalır;
  * motor onlara OrderRejected ile cevap verir.
@@ -32,6 +34,9 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 public final class JsonCodec {
 
     public static final int VERSION = 1;
+
+    /** Motor kabul edilen id'leri tüm zamanlar için bellekte tutar; bu yüzden uzunluk sınırlı. */
+    public static final int MAX_CLIENT_ORDER_ID_LENGTH = 64;
 
     private final ObjectMapper mapper = new ObjectMapper();
 
@@ -61,6 +66,7 @@ public final class JsonCodec {
                 long price = orderType == OrderType.MARKET && !root.has("price") ? 0L : requireLong(root, "price");
                 yield new NewOrderCommand(timestamp,
                         requireLong(root, "accountId"),
+                        requireClientOrderId(root),
                         requireEnum(root, "side", Side.class),
                         orderType,
                         price,
@@ -80,6 +86,7 @@ public final class JsonCodec {
         switch (command) {
             case NewOrderCommand c -> {
                 n.put("accountId", c.accountId());
+                n.put("clientOrderId", c.clientOrderId());
                 n.put("side", c.side().name());
                 n.put("orderType", c.type().name());
                 n.put("price", c.price());
@@ -98,6 +105,7 @@ public final class JsonCodec {
             case OrderAccepted e -> {
                 n.put("orderId", e.orderId());
                 n.put("accountId", e.accountId());
+                n.put("clientOrderId", e.clientOrderId());
                 n.put("side", e.side().name());
                 n.put("orderType", e.type().name());
                 n.put("price", e.price());
@@ -107,6 +115,7 @@ public final class JsonCodec {
             case OrderRejected e -> {
                 n.put("orderId", e.orderId());
                 n.put("accountId", e.accountId());
+                n.put("clientOrderId", e.clientOrderId());
                 n.put("reason", e.reason().name());
             }
             case TradeExecuted e -> {
@@ -172,6 +181,15 @@ public final class JsonCodec {
             throw new CommandFormatException("'" + field + "' boş olmayan bir metin olmalı, gelen: " + node);
         }
         return node.textValue();
+    }
+
+    private static String requireClientOrderId(JsonNode root) {
+        String id = requireText(root, "clientOrderId");
+        if (id.length() > MAX_CLIENT_ORDER_ID_LENGTH) {
+            throw new CommandFormatException("'clientOrderId' en fazla " + MAX_CLIENT_ORDER_ID_LENGTH
+                    + " karakter olabilir, gelen: " + id.length());
+        }
+        return id;
     }
 
     private static <E extends Enum<E>> E requireEnum(JsonNode root, String field, Class<E> type) {

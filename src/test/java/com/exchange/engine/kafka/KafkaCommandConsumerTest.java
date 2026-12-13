@@ -108,8 +108,8 @@ class KafkaCommandConsumerTest {
     @Test
     @DisplayName("Komutlar motora gider, olaylar engine-events'e key=sembol ile yazılır")
     void commandsBecomeEvents() {
-        send(SYM, NewOrderCommand.limit(1_000, 1, SELL, 100, 10));
-        send(SYM, NewOrderCommand.limit(2_000, 2, BUY, 100, 4));
+        send(SYM, NewOrderCommand.limit(1_000, 1, "o1", SELL, 100, 10));
+        send(SYM, NewOrderCommand.limit(2_000, 2, "o2", BUY, 100, 4));
 
         assertEquals(2, loop.pollOnce(Duration.ZERO));
 
@@ -122,7 +122,7 @@ class KafkaCommandConsumerTest {
     @Test
     @DisplayName("KRİTİK: offset, olaylar Kafka'ya yazıldıktan (flush) SONRA commit edilir")
     void commitsOnlyAfterFlush() {
-        send(SYM, NewOrderCommand.limit(1, 1, SELL, 100, 10));
+        send(SYM, NewOrderCommand.limit(1, 1, "o3", SELL, 100, 10));
 
         loop.pollOnce(Duration.ZERO);
 
@@ -142,7 +142,7 @@ class KafkaCommandConsumerTest {
         KafkaEventPublisher publisher = new KafkaEventPublisher(producer, codec, Topics.ENGINE_EVENTS);
         loop = new KafkaCommandConsumer(consumer,
                 new MatchingEngine(SYM, new TreeMapOrderBook(), publisher), publisher, codec);
-        send(SYM, NewOrderCommand.limit(1, 1, SELL, 100, 10));
+        send(SYM, NewOrderCommand.limit(1, 1, "o4", SELL, 100, 10));
 
         assertThrows(IllegalStateException.class, () -> loop.pollOnce(Duration.ZERO));
         assertEquals(-1, committedOffset());
@@ -165,7 +165,7 @@ class KafkaCommandConsumerTest {
     @Test
     @DisplayName("Başka sembole ait komut atlanır")
     void otherSymbolIsSkipped() {
-        send("ETH-TRY", NewOrderCommand.limit(1, 1, SELL, 100, 10));
+        send("ETH-TRY", NewOrderCommand.limit(1, 1, "o5", SELL, 100, 10));
 
         assertEquals(0, loop.pollOnce(Duration.ZERO));
 
@@ -185,8 +185,8 @@ class KafkaCommandConsumerTest {
     @DisplayName("KRİTİK: yeniden başlayınca defter birebir kurulur, eski olaylar tekrar YAYINLANMAZ")
     void restartRebuildsBookWithoutRepublishing() {
         long sell = 1;   // motorun vereceği ilk orderId
-        send(SYM, NewOrderCommand.limit(1_000, 1, SELL, 100, 10));   // offset 0: deftere yazılır
-        send(SYM, NewOrderCommand.limit(2_000, 2, BUY, 100, 4));     // offset 1: 4 adet eşleşir, satışta 6 kalır
+        send(SYM, NewOrderCommand.limit(1_000, 1, "o6", SELL, 100, 10));   // offset 0: deftere yazılır
+        send(SYM, NewOrderCommand.limit(2_000, 2, "o7", BUY, 100, 4));     // offset 1: 4 adet eşleşir, satışta 6 kalır
         send(SYM, new CancelCommand(3_000, sell));                     // offset 2: YENİ komut
         restartAfterCommitted(2);
 
@@ -203,9 +203,9 @@ class KafkaCommandConsumerTest {
     @Test
     @DisplayName("Replay sürerken offset commit edilmez (geriye gitmez); hedef geçilince yayın ve commit devam eder")
     void noCommitDuringReplay() {
-        send(SYM, NewOrderCommand.limit(1, 1, SELL, 101, 1));   // 0
-        send(SYM, NewOrderCommand.limit(2, 1, SELL, 102, 1));   // 1
-        send(SYM, NewOrderCommand.limit(3, 1, SELL, 103, 1));   // 2
+        send(SYM, NewOrderCommand.limit(1, 1, "o8", SELL, 101, 1));   // 0
+        send(SYM, NewOrderCommand.limit(2, 1, "o9", SELL, 102, 1));   // 1
+        send(SYM, NewOrderCommand.limit(3, 1, "o10", SELL, 103, 1));   // 2
         restartAfterCommitted(5);
 
         loop.pollOnce(Duration.ZERO);   // yalnızca 0-2 geldi: hepsi replay
@@ -214,9 +214,9 @@ class KafkaCommandConsumerTest {
         assertEquals(5, committedOffset(), "Replay ortasında commit edilen offset geriye gitmemeli");
         assertTrue(loop.isReplaying());
 
-        send(SYM, NewOrderCommand.limit(4, 1, SELL, 104, 1));   // 3: replay
-        send(SYM, NewOrderCommand.limit(5, 1, SELL, 105, 1));   // 4: replay
-        send(SYM, NewOrderCommand.limit(6, 2, BUY, 101, 1));    // 5: YENİ, 101'deki satışla eşleşir
+        send(SYM, NewOrderCommand.limit(4, 1, "o11", SELL, 104, 1));   // 3: replay
+        send(SYM, NewOrderCommand.limit(5, 1, "o12", SELL, 105, 1));   // 4: replay
+        send(SYM, NewOrderCommand.limit(6, 2, "o13", BUY, 101, 1));    // 5: YENİ, 101'deki satışla eşleşir
         loop.pollOnce(Duration.ZERO);
 
         assertEquals(List.of("OrderAccepted", "TradeExecuted"), eventTypes());
@@ -229,9 +229,9 @@ class KafkaCommandConsumerTest {
     @Test
     @DisplayName("Replay sırasındaki bozuk mesaj da atlanır; replay determinizmi bozulmaz")
     void malformedMessageDuringReplay() {
-        send(SYM, NewOrderCommand.limit(1, 1, SELL, 100, 10));   // 0
+        send(SYM, NewOrderCommand.limit(1, 1, "o14", SELL, 100, 10));   // 0
         sendRaw("bozuk json");                                   // 1
-        send(SYM, NewOrderCommand.limit(2, 2, BUY, 100, 10));    // 2: YENİ, orderId 2 olmalı
+        send(SYM, NewOrderCommand.limit(2, 2, "o15", BUY, 100, 10));    // 2: YENİ, orderId 2 olmalı
         restartAfterCommitted(2);
 
         loop.pollOnce(Duration.ZERO);
@@ -240,5 +240,22 @@ class KafkaCommandConsumerTest {
         assertEquals(List.of("OrderAccepted", "TradeExecuted"), eventTypes());
         assertTrue(producer.history().get(0).value().contains("\"orderId\":2,"),
                 "Replay'de de aynı orderId'ler verilmeli (bozuk mesaj id tüketmez)");
+    }
+
+    @Test
+    @DisplayName("KRİTİK: yeniden başlatmadan sonra gelen kopya hâlâ reddedilir (görülmüş id'ler replay ile kurulur)")
+    void duplicateAfterRestartStillRejected() {
+        send(SYM, NewOrderCommand.limit(1, 1, "sim-7", SELL, 100, 10));   // 0: önceki çalışmada kabul edildi
+        send(SYM, NewOrderCommand.limit(2, 2, "sim-8", BUY, 100, 10));    // 1: tamamen eşleşti, defter boşaldı
+        send(SYM, NewOrderCommand.limit(3, 1, "sim-7", SELL, 100, 10));   // 2: YENİ, ilk emrin kopyası
+        restartAfterCommitted(2);
+
+        loop.pollOnce(Duration.ZERO);
+
+        assertEquals(List.of("OrderRejected"), eventTypes());
+        String rejected = producer.history().get(0).value();
+        assertTrue(rejected.contains("\"clientOrderId\":\"sim-7\""), rejected);
+        assertTrue(rejected.contains("\"reason\":\"DUPLICATE_CLIENT_ORDER_ID\""), rejected);
+        assertEquals(0, engine.book().orderCount());
     }
 }
