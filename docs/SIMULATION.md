@@ -74,7 +74,7 @@ Only normal traders see the reference price. Momentum traders and manipulators u
 | Momentum trader | 5-10 | Watches the price trend of the last N trades and places aggressive orders in the trend's direction. | The side that "falls for" spoofing; the buyer that follows a pump & dump |
 | Large investor | 2-3 | Builds a large one-sided target position over the day in slices (TWAP-like). | One-sided pressure, large orders. The innocent look-alike of the "large order" feature of spoofing. |
 | **Wash-trading ring** | 2-4 rings × 2-4 accounts | Accounts in the ring take turns selling to each other. An order placed by one is taken right away by another. Prices stay near the reference and the net position near zero. A set share of its trading is with outsiders. | B1 §3 |
-| **Spoofer** | 3-5 | Cycle: places a large spoof order on one side → its small genuine order on the other side fills or times out → cancels the spoof order. | B1 §4 |
+| **Spoofer** | 3-5 (test days: 5) | Cycle: places a large spoof order on one side → its small genuine order on the other side fills or times out → cancels the spoof order. | B1 §4 |
 
 Account ids are **shuffled with the seed** per day. Otherwise manipulators would always cluster at low or high ids and the model would learn the id. The account id is never used as a feature.
 
@@ -105,6 +105,8 @@ Each manipulator's parameters are drawn at random from their range in the day co
 | Spoof level count | 1 level | **2-4 levels = layering** |
 
 Layering appears only on test days, as an unseen variant of spoofing. It is **reported separately** in B4: can a model that learned single-level spoofing catch multi-level layering?
+
+**Guaranteed variant counts on test days (decision 9).** In the first dataset each test spoofer drew its variant at random (70% unseen, one of five), and only **one** account on one day did layering, so a per-variant result would have rested on one or two accounts. Since then, each test day has exactly 5 spoofers with a fixed variant mix: one **layering** spoofer, three of the other four unseen variants in rotation, and one **seen** spoofer. Across the 5 test days that gives layering 5, thin 4, huge 4, short 4, long 3 and seen 5 accounts, for any seed. The seen spoofer keeps a same-day comparison of seen against unseen spoofing possible. Wash-ring variants are unchanged. Train and validation sampling is unchanged; a test checks that the day 1-25 configs are byte-identical to the earlier ones. **This decision was made before any model had seen the test set:** no B3 code existed yet, and the test days had only been inspected for label and episode counts.
 
 Validation days come from the same distribution as training; hyperparameters are chosen on them. Test days are opened only for the final evaluation.
 
@@ -208,3 +210,4 @@ The `data/` folder is not added to git. The data can always be regenerated from 
 | 6 | Identifiers | Account ids shuffled with the seed. `clientOrderId` seeded random and meaningless. |
 | 7 | Join key | `(symbol, accountId, clientOrderId)` |
 | 8 | Difficulty check | Single-feature AUC must not exceed 0.95 (acceptance criterion 5): pooled AUC per split is the formal measure, per-day AUC is only a warning. |
+| 9 | Test-day variants | Each test day: 5 spoofers = layering + 3 rotating unseen variants + 1 seen. Totals: layering 5, thin/huge/short 4, long 3, seen 5. Train/val unchanged. Decided before any model saw the test set. |

@@ -140,6 +140,18 @@ def wash_params(rng, split: str, n_accounts: int, unseen: str | None) -> dict:
 
 SPOOF_UNSEEN = ("thin", "huge", "short", "long", "layering")
 
+# Guaranteed spoof variants per test day (SIMULATION.md §3, decision 9). Every test day gets one layering spoofer,
+# three of the other four unseen variants (rotating) and one seen spoofer, so the five test days together hold
+# layering 5, thin/huge/short 4 each, long 3 and seen 5, whatever the seed. The seen spoofer keeps a same-day
+# comparison of seen vs unseen spoofing possible.
+TEST_SPOOFERS_MIN = 5
+
+
+def forced_spoof_variants(day: int) -> list[str | None]:
+    k = day - TEST_DAYS.start
+    others = SPOOF_UNSEEN[:4]
+    return ["layering"] + [others[(3 * k + j) % 4] for j in range(3)] + [None]
+
 
 def spoofer_params(rng, unseen: str | None) -> dict:
     p = {
@@ -181,7 +193,7 @@ def _sample_counts(rng, split: str) -> dict:
         "momentum": _i(rng, 5, 10),
         "large_investor": _i(rng, 2, 3),
         "wash_rings": ring_sizes,
-        "spoofer": _i(rng, 3, 5),
+        "spoofer": _i(rng, 3, 5) if split != "test" else max(_i(rng, 3, 5), TEST_SPOOFERS_MIN),
     }
 
 
@@ -226,9 +238,12 @@ def sample_day_config(seed: int, day: int, ticks: int = DEFAULT_TICKS) -> dict:
                 unseen = "hidden"
         traders.append({"kind": "wash", "accounts": [next(take) for _ in range(size)],
                         "params": wash_params(rng, split, size, unseen)})
-    for _ in range(counts["spoofer"]):
+    forced = forced_spoof_variants(day) if split == "test" else []
+    for i in range(counts["spoofer"]):
         unseen = None
-        if split == "test" and rng.random() < 0.7:
+        if i < len(forced):
+            unseen = forced[i]               # None = seen
+        elif split == "test" and rng.random() < 0.7:
             unseen = SPOOF_UNSEEN[int(rng.integers(len(SPOOF_UNSEEN)))]
         traders.append({"kind": "spoofer", "accounts": [next(take)], "params": spoofer_params(rng, unseen)})
 
