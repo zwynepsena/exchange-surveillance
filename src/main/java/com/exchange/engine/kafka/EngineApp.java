@@ -4,20 +4,14 @@ import com.exchange.engine.MatchingEngine;
 import com.exchange.engine.book.TreeMapOrderBook;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
-import org.apache.kafka.clients.consumer.OffsetAndMetadata;
 import org.apache.kafka.clients.producer.KafkaProducer;
 import org.apache.kafka.clients.producer.ProducerConfig;
-import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.serialization.StringDeserializer;
 import org.apache.kafka.common.serialization.StringSerializer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.util.List;
-import java.util.Map;
 import java.util.Properties;
-import java.util.Set;
-import java.util.stream.Collectors;
 
 /**
  * Motoru Kafka'ya bağlı çalıştırır. Bir süreç = bir sembol = bir thread.
@@ -29,10 +23,11 @@ import java.util.stream.Collectors;
  *   KAFKA_BOOTSTRAP : varsayılan localhost:9092
  *   ENGINE_SYMBOL   : varsayılan BTC-TRY
  *
- * K2 SINIRI: Defter yalnızca bellekte. Daha önce commit edilmiş bir offset varsa (motor daha önce
- * çalışmış demektir) defter boş başlayacağı için motor yanlış sonuç üretir. Bu yüzden öyle bir durumda
- * BAŞLAMAYI REDDEDER. Snapshot + replay ile yeniden başlatma K3'te gelecek.
- * O zamana kadar sıfırlamak için: docker compose down -v && docker compose up -d
+ * Yeniden başlatma güvenli (K3): motor her açılışta "orders"ı en baştan replay eder, defter
+ * kapanmadan önceki hâline birebir döner, daha önce yayınlanmış olaylar tekrar yazılmaz
+ * (bkz. KafkaCommandConsumer). Snapshot yok: emir sayısı az olduğu için baştan okumak saniyeler sürer.
+ *
+ * Her şeyi sıfırlamak için (journal dahil!): docker compose down -v && docker compose up -d
  */
 public final class EngineApp {
 
@@ -62,37 +57,14 @@ public final class EngineApp {
         }));
 
         try {
-            assignAllPartitions(consumer);
+            loop.prepare();
             log.info("Motor çalışıyor: symbol={}, kafka={}, {} → {}", symbol, bootstrap, Topics.ORDERS, Topics.ENGINE_EVENTS);
             loop.run();
         } finally {
             consumer.close();
             producer.close();
-            log.info("Kapandı. Atlanan mesaj sayısı: {}", loop.skippedCount());
+            log.info("Kapandı. Replay edilen: {}, atlanan mesaj: {}", loop.replayedCount(), loop.skippedCount());
         }
-    }
-
-    /**
-     * Grup üyeliği (subscribe) yerine partition'ları doğrudan atar: bu sembolün tek motoru biziz,
-     * rebalance istemiyoruz. Offset commit'i yine group.id üzerinden çalışır.
-     */
-    private static void assignAllPartitions(KafkaConsumer<String, String> consumer) {
-        List<TopicPartition> partitions = consumer.partitionsFor(Topics.ORDERS).stream()
-                .map(p -> new TopicPartition(p.topic(), p.partition()))
-                .toList();
-        consumer.assign(partitions);
-
-        Map<TopicPartition, OffsetAndMetadata> committed = consumer.committed(Set.copyOf(partitions));
-        String previous = committed.entrySet().stream()
-                .filter(e -> e.getValue() != null && e.getValue().offset() > 0)
-                .map(e -> e.getKey() + "@" + e.getValue().offset())
-                .collect(Collectors.joining(", "));
-        if (!previous.isEmpty()) {
-            throw new IllegalStateException("Bu motor daha önce çalışmış (commit edilmiş offset: " + previous + "). "
-                    + "Defter bellekte tutulduğu için boş defterle devam etmek yanlış sonuç verir; yeniden başlatma K3'te gelecek. "
-                    + "Sıfırlamak için: docker compose down -v && docker compose up -d");
-        }
-        consumer.seekToBeginning(partitions);
     }
 
     static Properties producerProps(String bootstrap) {

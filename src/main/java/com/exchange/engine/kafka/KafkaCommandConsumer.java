@@ -6,11 +6,17 @@ import com.exchange.engine.command.NewOrderCommand;
 import org.apache.kafka.clients.consumer.Consumer;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.ConsumerRecords;
+import org.apache.kafka.clients.consumer.OffsetAndMetadata;
+import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.errors.WakeupException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.time.Duration;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 /**
  * "orders" topic'ini okuyup komutları motora veren döngü. TEK THREAD'de çalışır (PLAN, Karar 4):
@@ -19,12 +25,24 @@ import java.time.Duration;
  * Her poll turunda sıra (PLAN, kritik nokta 3):
  *   1. Gelen bütün komutları sırayla motora ver
  *   2. publisher.flush()  → bu komutların olayları Kafka'ya YAZILDI
- *   3. consumer.commitSync() → ancak şimdi "bu komutlar işlendi" de
- * Çökme 2 ile 3 arasında olursa komutlar yeniden işlenir (at-least-once). Tekrarı engellemek K3'ün işi.
+ *   3. offset commit       → ancak şimdi "bu komutlar işlendi" de
+ * Çökme 2 ile 3 arasında olursa o turun komutları yeniden işlenir ve olayları tekrar yazılır
+ * (at-least-once). Motor deterministik olduğu için tekrar yazılan olaylar BİREBİR aynıdır;
+ * okuyan taraf (ör. tradeId ile) tekrarı ayıklayabilir.
  *
- * Bozuk mesajlar (JSON formatına uymayan ya da başka sembole ait olan) loglanır ve ATLANIR:
- * tek bir bozuk mesaj bütün borsayı durdurmamalı. Motorun kendi hataları (bug) ise atlanmaz,
- * döngüyü durdurur ve offset commit edilmez.
+ * YENİDEN BAŞLATMA = BAŞTAN REPLAY (K3). prepare() "orders"ı en baştan okumaya ayarlar:
+ *   - Daha önce commit edilmiş offset'ten önceki komutlar motora yine verilir (defter birebir yeniden kurulur)
+ *     ama olayları YAYINLANMAZ: onlar zaten engine-events'te.
+ *   - Commit edilmiş offset'e ulaşınca yayın normal devam eder.
+ *   - Replay sürerken offset commit EDİLMEZ; yoksa commit edilmiş offset geriye gider ve
+ *     replay ortasındaki bir çökmeden sonra eski olaylar tekrar yayınlanır.
+ * Bu yüzden "orders" hiç silinmemeli (retention.ms=-1, docker-compose.yml).
+ *
+ * Bozuk mesajlar (okunamayan JSON, bilinmeyen tür, başka sembol) loglanır, ATLANIR ve offset'leri
+ * commit edilir: tek bir bozuk mesaj borsayı durdurmamalı, yeniden başlayınca da aynı mesaja takılmamalı.
+ * Geçersiz EMİRLER (ör. miktar 0) bozuk mesaj değildir: motora gider, OrderRejected üretir.
+ * Motorun kendi hataları (bug) ise atlanmaz: döngü durur, offset commit edilmez. Defterin durumu
+ * artık güvenilir değildir; yanlış defterle devam etmek durmaktan kötüdür.
  */
 public final class KafkaCommandConsumer implements Runnable {
 
@@ -36,8 +54,12 @@ public final class KafkaCommandConsumer implements Runnable {
     private final KafkaEventPublisher publisher;
     private final JsonCodec codec;
 
+    /** partition → bu offset'ten ÖNCEKİ komutlar replay (olay yayınlanmaz). Boşsa replay yok. */
+    private final Map<TopicPartition, Long> replayUntil = new HashMap<>();
+
     private volatile boolean running = true;
     private long skipped;
+    private long replayed;
 
     public KafkaCommandConsumer(Consumer<String, String> consumer, MatchingEngine engine,
                                 KafkaEventPublisher publisher, JsonCodec codec) {
@@ -47,7 +69,38 @@ public final class KafkaCommandConsumer implements Runnable {
         this.codec = codec;
     }
 
-    /** shutdown() çağrılana kadar çalışır. Consumer'a abone olmak / partition atamak çağıranın işi. */
+    /**
+     * Açılış: "orders"ın bütün partition'larını atar, daha önce commit edilmiş offset'leri replay hedefi
+     * olarak kaydeder ve en baştan okumaya ayarlar. Döngüden (run / pollOnce) önce BİR KEZ çağrılır.
+     *
+     * Grup üyeliği (subscribe) yerine doğrudan atama: bu sembolün tek motoru biziz, rebalance istemiyoruz.
+     * Offset commit'i yine group.id üzerinden çalışır.
+     *
+     * @return replay edilecek toplam komut sayısı (0 = motor ilk kez çalışıyor)
+     */
+    public long prepare() {
+        List<TopicPartition> partitions = consumer.partitionsFor(Topics.ORDERS).stream()
+                .map(p -> new TopicPartition(p.topic(), p.partition()))
+                .toList();
+        consumer.assign(partitions);
+
+        long total = 0;
+        Map<TopicPartition, OffsetAndMetadata> committed = consumer.committed(Set.copyOf(partitions));
+        for (TopicPartition tp : partitions) {
+            OffsetAndMetadata c = committed.get(tp);
+            if (c != null && c.offset() > 0) {
+                replayUntil.put(tp, c.offset());
+                total += c.offset();
+            }
+        }
+        consumer.seekToBeginning(partitions);
+        if (total > 0) {
+            log.info("Replay başlıyor: {} komut baştan işlenecek, olayları yayınlanmayacak ({})", total, replayUntil);
+        }
+        return total;
+    }
+
+    /** shutdown() çağrılana kadar çalışır. Önce prepare() çağrılmış olmalı. */
     @Override
     public void run() {
         try {
@@ -67,7 +120,7 @@ public final class KafkaCommandConsumer implements Runnable {
         consumer.wakeup();
     }
 
-    /** Tek bir poll turu. Testler döngüyü adım adım sürmek için bunu kullanır. İşlenen komut sayısını döndürür. */
+    /** Tek bir poll turu. Testler döngüyü adım adım sürmek için bunu kullanır. Motora verilen komut sayısını döndürür. */
     public int pollOnce(Duration timeout) {
         ConsumerRecords<String, String> records = consumer.poll(timeout);
         if (records.isEmpty()) {
@@ -75,13 +128,29 @@ public final class KafkaCommandConsumer implements Runnable {
         }
         int processed = 0;
         for (ConsumerRecord<String, String> record : records) {
-            if (handle(record)) {
+            boolean replaying = isReplay(record);
+            publisher.setMuted(replaying);
+            if (handle(record, replaying)) {
                 processed++;
+                if (replaying) {
+                    replayed++;
+                }
             }
         }
+        publisher.setMuted(false);
         publisher.flush();
-        consumer.commitSync();
+        commitPastReplay(records.partitions());
         return processed;
+    }
+
+    /** Hâlâ replay edilecek komut kaldı mı? */
+    public boolean isReplaying() {
+        for (var e : replayUntil.entrySet()) {
+            if (consumer.position(e.getKey()) < e.getValue()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Atlanan (bozuk ya da başka sembole ait) mesaj sayısı. */
@@ -89,16 +158,45 @@ public final class KafkaCommandConsumer implements Runnable {
         return skipped;
     }
 
-    private boolean handle(ConsumerRecord<String, String> record) {
+    /** Replay sırasında motora yeniden verilen komut sayısı. */
+    public long replayedCount() {
+        return replayed;
+    }
+
+    private boolean isReplay(ConsumerRecord<String, String> record) {
+        Long until = replayUntil.get(new TopicPartition(record.topic(), record.partition()));
+        return until != null && record.offset() < until;
+    }
+
+    /** Yalnızca replay hedefini geçmiş partition'ların offset'ini commit eder (commit asla geriye gitmez). */
+    private void commitPastReplay(Set<TopicPartition> partitions) {
+        Map<TopicPartition, OffsetAndMetadata> offsets = new HashMap<>();
+        for (TopicPartition tp : partitions) {
+            long position = consumer.position(tp);
+            Long until = replayUntil.get(tp);
+            if (until == null || position >= until) {
+                offsets.put(tp, new OffsetAndMetadata(position));
+                if (until != null) {
+                    replayUntil.remove(tp);
+                    log.info("Replay bitti ({}): defter yeniden kuruldu, yayın devam ediyor", tp);
+                }
+            }
+        }
+        if (!offsets.isEmpty()) {
+            consumer.commitSync(offsets);
+        }
+    }
+
+    private boolean handle(ConsumerRecord<String, String> record, boolean replaying) {
         InboundCommand inbound;
         try {
             inbound = codec.decodeCommand(record.value());
         } catch (CommandFormatException e) {
-            skip(record, e.getMessage());
+            skip(record, e.getMessage(), replaying);
             return false;
         }
         if (!engine.symbol().equals(inbound.symbol())) {
-            skip(record, "Sembol bu motora ait değil: " + inbound.symbol());
+            skip(record, "Sembol bu motora ait değil: " + inbound.symbol(), replaying);
             return false;
         }
         switch (inbound.command()) {
@@ -108,8 +206,12 @@ public final class KafkaCommandConsumer implements Runnable {
         return true;
     }
 
-    private void skip(ConsumerRecord<String, String> record, String reason) {
+    private void skip(ConsumerRecord<String, String> record, String reason, boolean replaying) {
         skipped++;
-        log.warn("Mesaj atlandı (partition={}, offset={}): {}", record.partition(), record.offset(), reason);
+        if (replaying) {
+            log.debug("Mesaj atlandı (replay, partition={}, offset={}): {}", record.partition(), record.offset(), reason);
+        } else {
+            log.warn("Mesaj atlandı (partition={}, offset={}): {}", record.partition(), record.offset(), reason);
+        }
     }
 }

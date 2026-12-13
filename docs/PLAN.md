@@ -55,6 +55,7 @@
 | 9 | Zaman | Komutla dışarıdan gelir (epoch ms). Her olay, onu doğuran komutun zamanını taşır. Öncelik timestamp ile değil `sequence` ile belirlenir |
 | 10 | Mesaj formatı | **JSON.** Kurallar: (1) fiyat ve miktar JSON’da da tam sayı (`10000000`, `10000000.0` değil; Python’da float’a çevrilmez), (2) her mesajda `"type"` alanı (`"TradeExecuted"` vb.), (3) her mesajda `"v": 1` (format sürümü), (4) Kafka key = sembol. Emir türü çakışmasın diye `OrderType` JSON’da `"orderType"` adıyla yazılır |
 | 11 | Partition | Şimdilik topic başına 1 partition (tek sembol). Key zaten sembol olduğu için çok sembole geçince partition sayısı artırılabilir |
+| 12 | Yeniden başlatma | Snapshot yok: motor her açılışta `orders`'ı baştan replay eder (deterministik → defter birebir döner). Bu yüzden `orders` hiç silinmez (`retention.ms=-1`). Bozuk (okunamayan) mesaj loglanıp atlanır ve offset'i commit edilir. Geçersiz emir (miktar 0 vb.) bozuk sayılmaz: motora gidip `OrderRejected` üretir. Dead-letter topic B2'de gerekirse eklenir |
 
 ## Hâlâ açık olan kararlar
 - (şu an açık karar yok)
@@ -89,11 +90,12 @@
 - [x] Testcontainers ile gerçek Kafka'ya karşı entegrasyon testi (`KafkaPipelineIT`, `mvn verify`)
 - [x] `EngineApp` (`mvn -q compile exec:exec`). Daha önce çalışmışsa başlamayı reddeder: boş defterle devam etmek yanlış sonuç verir (K3 çözecek)
 
-### K3 — Dayanıklılık ✏️ *sıradaki*
-- [ ] Snapshot: belirli aralıklarla defterin durumu ve son offset dosyaya yazılır
-- [ ] Açılışta: snapshot yükle → o offset'ten itibaren `orders`'ı tekrar oku
-- [ ] **Çökme testi:** motoru rastgele bir anda öldür, yeniden başlat, defterin aynı olduğunu doğrula
-- [ ] Mülakat konusu: "exactly-once" ne demek, biz neyi garanti ediyoruz (at-least-once + idempotency)
+### K3 — Dayanıklılık ✅ (idempotency hariç)
+- [x] ~~Snapshot~~ → yerine **baştan replay** (Karar 12). Snapshot yalnızca bir hızlandırma; Bölüm D'ye taşındı
+- [x] Açılışta `orders` en baştan okunur. Commit edilmiş offset'e kadar olaylar yayınlanmaz; replay bitene kadar offset commit edilmez (geriye gitmesin)
+- [x] **Çökme testi** (`KafkaCrashRecoveryIT`): 600 rastgele komut, rastgele anda ölüm, iki tür: commit'ten sonra ve flush ile commit arasında. Defter birebir aynı. Olaylar ya birebir aynı ya da yalnızca commit edilemeyen turun olayları birebir tekrar. Kod bilerek bozularak testin hatayı yakaladığı doğrulandı
+- [ ] **Açık karar:** aynı komut Kafka'ya iki kez gelirse (Python tarafı yeniden denerse) ne olacak? `clientOrderId` ile idempotency → JSON formatı değişir
+- Mülakat konusu: "exactly-once" ne demek? Bizde defterin durumu, replay sayesinde her komutu tam bir kez yansıtır. Olaylar ise at-least-once yayınlanır, ama tekrarlar birebir aynıdır (deterministik motor) ve okuyan taraf onları ayıklayabilir
 
 ---
 
@@ -131,6 +133,7 @@
 ---
 
 ## Bölüm D — Zaman kalırsa (performans)
+- [ ] Snapshot: replay süresi uzarsa defterin durumu ve son offset periyodik olarak yazılır, açılışta oradan devam edilir
 - [ ] `ArrayOrderBook` (dizi tabanlı) + aynı 42 test
 - [ ] JMH benchmark: iki defterin karşılaştırması, p50/p99
 - [ ] LMAX Disruptor

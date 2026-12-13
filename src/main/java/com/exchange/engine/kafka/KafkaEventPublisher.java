@@ -26,14 +26,25 @@ public final class KafkaEventPublisher implements EventListener {
     /** Asenkron gönderimlerden biri başarısız olursa burada tutulur; flush() bunu fırlatır. */
     private final AtomicReference<Exception> sendFailure = new AtomicReference<>();
 
+    /** Replay sırasında true: olaylar zaten daha önce yayınlandı, tekrar yazılmaz (K3). */
+    private boolean muted;
+
     public KafkaEventPublisher(Producer<String, String> producer, JsonCodec codec, String topic) {
         this.producer = producer;
         this.codec = codec;
         this.topic = topic;
     }
 
+    /** Replay sırasında yayını kapatır / açar. Motor yine çalışır, defter yine kurulur; sadece Kafka'ya yazılmaz. */
+    public void setMuted(boolean muted) {
+        this.muted = muted;
+    }
+
     @Override
     public void onEvent(EngineEvent event) {
+        if (muted) {
+            return;
+        }
         ProducerRecord<String, String> record =
                 new ProducerRecord<>(topic, event.symbol(), codec.encodeEvent(event));
         producer.send(record, (metadata, exception) -> {

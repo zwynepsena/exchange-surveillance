@@ -9,6 +9,8 @@ import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.MockConsumer;
 import org.apache.kafka.clients.producer.MockProducer;
 import org.apache.kafka.clients.producer.ProducerRecord;
+import org.apache.kafka.clients.consumer.OffsetAndMetadata;
+import org.apache.kafka.common.PartitionInfo;
 import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.serialization.StringSerializer;
 import org.junit.jupiter.api.BeforeEach;
@@ -16,8 +18,11 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 import static com.exchange.engine.model.Side.BUY;
@@ -34,24 +39,50 @@ class KafkaCommandConsumerTest {
     static final TopicPartition ORDERS_0 = new TopicPartition(Topics.ORDERS, 0);
 
     final JsonCodec codec = new JsonCodec();
-    MockConsumer<String, String> consumer;
+    BrokerLikeMockConsumer consumer;
     MockProducer<String, String> producer;
     KafkaCommandConsumer loop;
     long nextOffset;
 
+    MatchingEngine engine;
+
+    /**
+     * MockConsumer, assign() çağrılınca commit edilmiş offset'leri SİLER. Gerçek Kafka'da commit'ler broker'da,
+     * group.id'ye bağlı saklanır ve yeniden atamada kaybolmaz. Yeniden başlatmayı doğru taklit etmek için koruyoruz.
+     */
+    static final class BrokerLikeMockConsumer extends MockConsumer<String, String> {
+        BrokerLikeMockConsumer() {
+            super("earliest");
+        }
+
+        @Override
+        public synchronized void assign(Collection<TopicPartition> partitions) {
+            Map<TopicPartition, OffsetAndMetadata> saved = new HashMap<>(committed(assignment()));
+            saved.values().removeIf(Objects::isNull);
+            super.assign(partitions);
+            commitSync(saved);
+        }
+    }
+
     @BeforeEach
     void setUp() {
-        consumer = new MockConsumer<>("earliest");
-        consumer.assign(List.of(ORDERS_0));
+        consumer = new BrokerLikeMockConsumer();
+        consumer.updatePartitions(Topics.ORDERS, List.of(new PartitionInfo(Topics.ORDERS, 0, null, null, null)));
         consumer.updateBeginningOffsets(Map.of(ORDERS_0, 0L));
 
         // autoComplete=false: gönderimler biz "tamamlanana" kadar beklemede kalır; flush() hepsini tamamlar
         producer = new MockProducer<>(false, null, new StringSerializer(), new StringSerializer());
 
-        KafkaEventPublisher publisher = new KafkaEventPublisher(producer, codec, Topics.ENGINE_EVENTS);
-        MatchingEngine engine = new MatchingEngine(SYM, new TreeMapOrderBook(), publisher);
-        loop = new KafkaCommandConsumer(consumer, engine, publisher, codec);
+        startEngine();
         nextOffset = 0;
+    }
+
+    /** Taze defter ve motorla açılış (prepare). "Yeniden başlatma"yı taklit etmek için tekrar çağrılabilir. */
+    void startEngine() {
+        KafkaEventPublisher publisher = new KafkaEventPublisher(producer, codec, Topics.ENGINE_EVENTS);
+        engine = new MatchingEngine(SYM, new TreeMapOrderBook(), publisher);
+        loop = new KafkaCommandConsumer(consumer, engine, publisher, codec);
+        loop.prepare();
     }
 
     void send(String symbol, EngineCommand cmd) {
@@ -140,5 +171,74 @@ class KafkaCommandConsumerTest {
 
         assertEquals(1, loop.skippedCount());
         assertTrue(producer.history().isEmpty());
+    }
+
+    // ------------------------------------------------------------------ K3: yeniden başlatma = baştan replay
+
+    /** Önceki çalışmanın bu offset'e kadar commit ettiğini taklit eder ve motoru boş defterle yeniden açar. */
+    void restartAfterCommitted(long offset) {
+        consumer.commitSync(Map.of(ORDERS_0, new OffsetAndMetadata(offset)));
+        startEngine();
+    }
+
+    @Test
+    @DisplayName("KRİTİK: yeniden başlayınca defter birebir kurulur, eski olaylar tekrar YAYINLANMAZ")
+    void restartRebuildsBookWithoutRepublishing() {
+        long sell = 1;   // motorun vereceği ilk orderId
+        send(SYM, NewOrderCommand.limit(1_000, 1, SELL, 100, 10));   // offset 0: deftere yazılır
+        send(SYM, NewOrderCommand.limit(2_000, 2, BUY, 100, 4));     // offset 1: 4 adet eşleşir, satışta 6 kalır
+        send(SYM, new CancelCommand(3_000, sell));                     // offset 2: YENİ komut
+        restartAfterCommitted(2);
+
+        assertEquals(3, loop.pollOnce(Duration.ZERO));
+
+        assertEquals(List.of("OrderCancelled"), eventTypes(), "Yalnızca offset 2'nin olayı yayınlanmalı");
+        assertTrue(producer.history().get(0).value().contains("\"cancelledQuantity\":6"),
+                "Kalan 6: defter replay ile doğru kurulmuş demektir (boş defter olsaydı CancelRejected çıkardı)");
+        assertEquals(2, loop.replayedCount());
+        assertEquals(3, committedOffset());
+        assertEquals(0, engine.book().orderCount());
+    }
+
+    @Test
+    @DisplayName("Replay sürerken offset commit edilmez (geriye gitmez); hedef geçilince yayın ve commit devam eder")
+    void noCommitDuringReplay() {
+        send(SYM, NewOrderCommand.limit(1, 1, SELL, 101, 1));   // 0
+        send(SYM, NewOrderCommand.limit(2, 1, SELL, 102, 1));   // 1
+        send(SYM, NewOrderCommand.limit(3, 1, SELL, 103, 1));   // 2
+        restartAfterCommitted(5);
+
+        loop.pollOnce(Duration.ZERO);   // yalnızca 0-2 geldi: hepsi replay
+
+        assertTrue(producer.history().isEmpty());
+        assertEquals(5, committedOffset(), "Replay ortasında commit edilen offset geriye gitmemeli");
+        assertTrue(loop.isReplaying());
+
+        send(SYM, NewOrderCommand.limit(4, 1, SELL, 104, 1));   // 3: replay
+        send(SYM, NewOrderCommand.limit(5, 1, SELL, 105, 1));   // 4: replay
+        send(SYM, NewOrderCommand.limit(6, 2, BUY, 101, 1));    // 5: YENİ, 101'deki satışla eşleşir
+        loop.pollOnce(Duration.ZERO);
+
+        assertEquals(List.of("OrderAccepted", "TradeExecuted"), eventTypes());
+        assertEquals(6, committedOffset());
+        assertFalse(loop.isReplaying());
+        assertEquals(5, loop.replayedCount());
+        assertEquals(102, engine.book().bestPrice(SELL));
+    }
+
+    @Test
+    @DisplayName("Replay sırasındaki bozuk mesaj da atlanır; replay determinizmi bozulmaz")
+    void malformedMessageDuringReplay() {
+        send(SYM, NewOrderCommand.limit(1, 1, SELL, 100, 10));   // 0
+        sendRaw("bozuk json");                                   // 1
+        send(SYM, NewOrderCommand.limit(2, 2, BUY, 100, 10));    // 2: YENİ, orderId 2 olmalı
+        restartAfterCommitted(2);
+
+        loop.pollOnce(Duration.ZERO);
+
+        assertEquals(1, loop.skippedCount());
+        assertEquals(List.of("OrderAccepted", "TradeExecuted"), eventTypes());
+        assertTrue(producer.history().get(0).value().contains("\"orderId\":2,"),
+                "Replay'de de aynı orderId'ler verilmeli (bozuk mesaj id tüketmez)");
     }
 }
