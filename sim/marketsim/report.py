@@ -12,6 +12,8 @@ import numpy as np
 
 FEATURES = ("cancel_ratio", "mean_order_size", "median_resting_ms", "orders_per_hour")
 AUC_LIMIT = 0.95
+# Resmî kabul (karar): bir split'in BÜTÜN günleri birleştirilerek hesaplanan AUC ≤ AUC_LIMIT.
+# Tek bir günün AUC'si (10-17 manipülatörle gürültülü) yalnızca UYARI'dır.
 
 
 # ---------------------------------------------------------------------- olaylardan hesap özellikleri
@@ -86,7 +88,17 @@ def auc(positive: list[float], negative: list[float]) -> float:
     return float((ranks[:n_pos].sum() - n_pos * (n_pos + 1) / 2) / (n_pos * n_neg))
 
 
-def separability(features: dict[int, dict], manipulators: set[int]) -> dict[str, float]:
+def pooled_separability(samples: list[tuple[dict[int, dict], set[int]]]) -> dict[str, float]:
+    """Birden çok günün (özellikler, manipülatörler) çiftlerini birleştirip tekil özellik AUC'si."""
+    merged, manip = {}, set()
+    for i, (feats, m) in enumerate(samples):
+        for acc, f in feats.items():
+            merged[(i, acc)] = f
+        manip |= {(i, a) for a in m}
+    return separability(merged, manip)
+
+
+def separability(features: dict, manipulators: set) -> dict[str, float]:
     """Her özellik için max(AUC, 1 − AUC): manipülatörü normalden tek başına ne kadar ayırıyor?"""
     out = {}
     for f in FEATURES:
@@ -168,6 +180,6 @@ def day_report(result) -> dict:
                                  for k in sorted(by_kind_orders)},
         "episodes": dict(Counter(e["type"] for e in result.episodes)),
         "single_feature_auc": sep,
-        "too_easy": any(v > AUC_LIMIT for v in sep.values()),
+        "auc_warning": any(v > AUC_LIMIT for v in sep.values()),
         "label_integrity_problems": len(integrity),
     }

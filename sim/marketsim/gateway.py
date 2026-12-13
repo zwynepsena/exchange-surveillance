@@ -125,6 +125,7 @@ class KafkaGateway:
         self._key = symbol.encode()
         self._timeout_s = timeout_s
         self._delivery_error: Exception | None = None
+        self.offsets: list[tuple[int, int]] = []   # dönen her olayın (partition, offset)'i, sırayla
         self._producer = Producer({
             "bootstrap.servers": bootstrap,
             "enable.idempotence": True,
@@ -183,6 +184,7 @@ class KafkaGateway:
                     continue
                 e = messages.decode(m.value())
                 events.append(e)
+                self.offsets.append((m.partition(), m.offset()))
                 tracker.feed(e)
         return events
 

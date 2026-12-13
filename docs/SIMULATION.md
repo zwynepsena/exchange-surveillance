@@ -137,15 +137,15 @@ Motor önceden tek bir sembol için çalışıyordu ve başka sembole ait komutl
 Kafka'ya yalnızca komutlar gider. Etiketler bir dosya kümesine yazılır:
 
 ```
-data/sim/
-├── days/SIM-D001/config.yaml          # seed, split, sayılar, örneklenen bütün parametreler
-├── days/SIM-D001/report.yaml          # gün raporu (§7)
-├── labels/accounts/SIM-D001.parquet
-├── labels/episodes/SIM-D001.parquet
-└── labels/orders_labels/SIM-D001.parquet
+data/
+├── raw/events/day=001/part-0.parquet         # günün engine-events'i (motor sırasıyla, Kafka partition/offset ile)
+├── raw/manifest.json                         # git commit, gün başına seed + config, sayılar, üretim zamanı, kabul sonucu
+├── sim/days/SIM-D001/config.yaml             # seed, split, sayılar, örneklenen bütün parametreler
+├── sim/days/SIM-D001/report.yaml             # gün raporu (§7)
+└── sim/labels/{accounts,episodes,orders_labels}/SIM-D001.parquet
 ```
 
-Etiketler gün başına ayrı dosyadır (günler birbirinden bağımsız yeniden üretilebilsin). Her klasör tek tablo olarak okunur: `pyarrow.dataset.dataset("data/sim/labels/orders_labels")`.
+**B3 yalnızca bu dosyaları okur, Kafka'yı asla.** Etiketler gün başına ayrı dosyadır (günler birbirinden bağımsız yeniden üretilebilsin); her klasör tek tablo olarak okunur: `pyarrow.dataset.dataset("data/sim/labels/orders_labels")`. `marketsim verify` yalnızca dosyalardan manifest sayılarını ve etiket ↔ olay birleşiminin 1:1 olduğunu doğrular.
 
 | Dosya | Satır | Sütunlar |
 |---|---|---|
@@ -191,6 +191,7 @@ Etiketler gün başına ayrı dosyadır (günler birbirinden bağımsız yeniden
    - Özellikler **yalnızca `engine-events`'ten** hesaplanır.
    - AUC yön bağımsızdır: `max(AUC, 1 − AUC)`.
    - Herhangi bir özellik **0,95'i aşarsa** simülasyon fazla kolay demektir. O özelliği tek başına ele veren parametreler ayarlanır.
+   - **Resmî kabul (karar):** AUC, her split'in (train / val / test) bütün günleri birleştirilerek hesaplanır ve 0,95'i aşmamalıdır. Tek bir günün AUC'si (günde 10-17 manipülatörle gürültülü) yalnızca gün raporunda **uyarı** olarak görünür. Sonuç `manifest.json`'a yazılır.
 
 ---
 
@@ -206,4 +207,4 @@ Etiketler gün başına ayrı dosyadır (günler birbirinden bağımsız yeniden
 | 5 | Defter modülü | Ortak (`sim/book_view.py`). B3 özellikleri yalnızca `engine-events`'ten hesaplanır. |
 | 6 | Kimlikler | Hesap id'leri seed'li karıştırılır. `clientOrderId` seed'li rastgele ve anlamsız. |
 | 7 | Birleştirme anahtarı | `(symbol, accountId, clientOrderId)` |
-| 8 | Zorluk kontrolü | Tekil özellik AUC'si 0,95'i aşmamalı (kabul kriteri 5). |
+| 8 | Zorluk kontrolü | Tekil özellik AUC'si 0,95'i aşmamalı (kabul kriteri 5): split başına birleşik AUC resmî ölçüt, gün başına AUC yalnızca uyarı. |

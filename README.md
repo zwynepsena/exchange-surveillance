@@ -98,16 +98,29 @@ A Python simulator in [`sim/`](sim/) drives the Java engine through Kafka in loc
 cd sim && uv sync
 uv run pytest                                          # unit tests, no Kafka needed
 MARKETSIM_KAFKA=localhost:9092 uv run pytest -m kafka  # needs Kafka + a running engine
-
-# Generate the dataset: 30 days, one symbol per day (SIM-D001..SIM-D030), ~50 min.
-# Needs Kafka and the engine running. Each symbol can be generated once per Kafka journal.
-uv run marketsim generate --seed 42 --days 1-30        # -> data/sim/
-
-# Fast parameter tuning on the Python reference engine (no Kafka; not used as training data)
-uv run marketsim generate --seed 42 --days 1-30 --engine local   # -> data/sim-local/
 ```
 
-Every day is reproducible from its `data/sim/days/<SYMBOL>/config.yaml` (`uv run marketsim run <config.yaml>`).
+#### Regenerating the dataset
+
+The dataset is not in git (`data/` is ignored); it is fully reproducible from the seed. Each symbol can be generated only once per Kafka journal, so start from an empty one:
+
+```bash
+docker compose down -v && docker compose up -d       # fresh Kafka (deletes the journal!)
+mvn -q compile exec:exec                             # terminal 1: the engine
+cd sim && caffeinate -i uv run marketsim generate --seed 42 --days 1-30   # terminal 2: ~50 min
+uv run marketsim verify                              # manifest ↔ Parquet counts, label ↔ event join is 1:1
+```
+
+Output (all under `data/`):
+
+| Path | Contents |
+|---|---|
+| `raw/events/day=NNN/part-0.parquet` | the day's `engine-events`, in engine order, with their Kafka partition and offset |
+| `raw/manifest.json` | git commit, per-day seed and full config, event and command counts, generation time, acceptance result |
+| `sim/labels/{accounts,episodes,orders_labels}/SIM-DNNN.parquet` | ground truth; join to events on `(symbol, accountId, clientOrderId)` |
+| `sim/days/SIM-DNNN/{config.yaml,report.yaml}` | the day's config (a day can be regenerated alone with `marketsim run <config.yaml>`) and its report |
+
+**Feature engineering (B3) reads only these files, never Kafka.** For fast parameter tuning without Kafka, `--engine local` runs the same simulation on a Python copy of the engine and writes to `data/local/`; that data is not used for training.
 
 ---
 
