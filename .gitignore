@@ -5,3 +5,7 @@ target/
 out/
 .github
 .vscode/
+data/
+sim/.venv/
+__pycache__/
+.pytest_cache/

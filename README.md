@@ -90,6 +90,25 @@ The resulting events show up in the `engine-events` topic in Kafka UI.
 
 `docker compose down -v` deletes **all** data, including the journal. The engine replays the journal on every start, so only do this when you want a fresh market.
 
+### Market simulator (B2)
+
+A Python simulator in [`sim/`](sim/) drives the Java engine through Kafka in lockstep and writes labels (which accounts and orders are manipulative) to Parquet. The labels never go to Kafka. Requires [uv](https://docs.astral.sh/uv/) and Python 3.12. Design: [`docs/SIMULATION.md`](docs/SIMULATION.md) (Turkish).
+
+```bash
+cd sim && uv sync
+uv run pytest                                          # unit tests, no Kafka needed
+MARKETSIM_KAFKA=localhost:9092 uv run pytest -m kafka  # needs Kafka + a running engine
+
+# Generate the dataset: 30 days, one symbol per day (SIM-D001..SIM-D030), ~50 min.
+# Needs Kafka and the engine running. Each symbol can be generated once per Kafka journal.
+uv run marketsim generate --seed 42 --days 1-30        # -> data/sim/
+
+# Fast parameter tuning on the Python reference engine (no Kafka; not used as training data)
+uv run marketsim generate --seed 42 --days 1-30 --engine local   # -> data/sim-local/
+```
+
+Every day is reproducible from its `data/sim/days/<SYMBOL>/config.yaml` (`uv run marketsim run <config.yaml>`).
+
 ---
 
 ## Design decisions
@@ -146,7 +165,7 @@ The full decision log, with the discussion behind each decision, is in [`docs/PL
 |---|---|---|
 | **A**: matching engine | Order book, matching, validation, time and symbol on events, self-trade prevention, idempotency | ✅ done |
 | **K**: Kafka integration | Local Kafka, JSON codec, publisher and consumer, replay-based crash recovery | ✅ done |
-| **B**: market surveillance | **B1** manipulation types and their data traces ✅ · **B2** labelled market simulator · **B3** feature engineering and EDA · **B4** LightGBM vs. Isolation Forest, graph features, error analysis on market makers · **B5** real-time scoring, SHAP explanations, Streamlit dashboard | in progress |
+| **B**: market surveillance | **B1** manipulation types and their data traces ✅ · **B2** labelled market simulator (code done, dataset pending) · **B3** feature engineering and EDA · **B4** LightGBM vs. Isolation Forest, graph features, error analysis on market makers · **B5** real-time scoring, SHAP explanations, Streamlit dashboard | in progress |
 | **D**: performance (optional) | Array-based order book behind the same contract tests, JMH benchmarks, snapshots | later |
 
 For part B in detail, see the "Bölüm B" section of [`docs/PLAN.md`](docs/PLAN.md) and the domain notes in [`docs/B1-MANIPULASYON.md`](docs/B1-MANIPULASYON.md). Both are in Turkish.

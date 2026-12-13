@@ -1,0 +1,25 @@
+[project]
+name = "marketsim"
+version = "0.1.0"
+description = "B2: etiketli piyasa simülasyonu (Kafka üzerinden Java eşleştirme motoruna lockstep)"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "confluent-kafka>=2.6",
+    "numpy>=2.1",
+    "pyarrow>=18",
+    "pyyaml>=6",
+]
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[project.scripts]
+marketsim = "marketsim.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["kafka: Kafka + çalışan EngineApp gerektirir (KAFKA_BOOTSTRAP)"]

@@ -139,10 +139,13 @@ Kafka'ya yalnızca komutlar gider. Etiketler bir dosya kümesine yazılır:
 ```
 data/sim/
 ├── days/SIM-D001/config.yaml          # seed, split, sayılar, örneklenen bütün parametreler
-├── labels/accounts.parquet
-├── labels/episodes.parquet
-└── labels/orders_labels.parquet
+├── days/SIM-D001/report.yaml          # gün raporu (§7)
+├── labels/accounts/SIM-D001.parquet
+├── labels/episodes/SIM-D001.parquet
+└── labels/orders_labels/SIM-D001.parquet
 ```
+
+Etiketler gün başına ayrı dosyadır (günler birbirinden bağımsız yeniden üretilebilsin). Her klasör tek tablo olarak okunur: `pyarrow.dataset.dataset("data/sim/labels/orders_labels")`.
 
 | Dosya | Satır | Sütunlar |
 |---|---|---|
@@ -163,7 +166,12 @@ data/sim/
 - **Konum:** `sim/`. Python 3.12, `uv` ya da `pip` ile `pyproject.toml`.
 - **Bağımlılıklar:** `confluent-kafka`, `numpy`, `pyarrow`, `pyyaml`.
 - Fiyat ve miktar her zaman Python `int` olarak tutulur; float'a dönüşmez (Karar 10). Kodda `int`'e çevrilmemiş bir NumPy değerinin JSON'a yazılmasını engelleyen bir kontrol bulunur.
-- **Çalışma süresi tahmini:** Lockstep'te her tick bir gidiş-dönüş kadar sürer. Producer'ın `linger` süresi ve consumer'ın poll'u ile bu yaklaşık 10-30 ms eder. Gün başına yaklaşık 6.500 tick, gün başına **1-3 dakika**, 30 gün için **yarım saat ile 1,5 saat** arası demek. Günler ayrı semboller olduğu için gerekirse paralel çalıştırılabilir.
+- **Python referans motoru (`engine_ref.py`):** Java motorunun Python kopyası. Yalnızca testler ve hızlı parametre ayarı için (`--engine local`, bir gün yaklaşık 2 sn). B3'ün verisi her zaman Kafka üzerinden Java motorundan gelir. İki motorun aynı komutlara birebir aynı olayları ürettiği Kafka testinde sınanır.
+- **Lockstep'te tick'in bitişi:** ek bir "bariyer" mesajı yok. Her komutun son olayı tanınabilir (OrderRejected, taker'ı dolduran son TradeExecuted, OrderRested, SELF_TRADE_PREVENTION / NO_LIQUIDITY iptali, iptal sonucu). Tick'in bütün komutları bitince ona ait bütün olaylar alınmış olur.
+- **Kafka producer:** key her zaman sembol, `enable.idempotence=true`, `acks=all`.
+- **Sembol bir kez kullanılır:** motor bir sembolün defterini ve görülmüş `clientOrderId`'lerini kalıcı tutar. Simülatör motorun her `NewOrder`'a vereceği `orderId`'yi önceden bilir ve her sonucu kontrol eder. İlk `orderId` 1 değilse sembol daha önce kullanılmıştır ve gün hemen durur. Yeniden üretmek için: `docker compose down -v`. Testler `SIM-T…` sembolleri kullanır; B3 yalnızca `SIM-D…` sembollerini okumalı.
+- **Ölçülen çalışma süresi:** tick başına yaklaşık 16 ms, gün başına yaklaşık 1,7 dakika, 30 gün için yaklaşık 50 dakika.
+- **Eski tahmin:** Lockstep'te her tick bir gidiş-dönüş kadar sürer. Producer'ın `linger` süresi ve consumer'ın poll'u ile bu yaklaşık 10-30 ms eder. Gün başına yaklaşık 6.500 tick, gün başına **1-3 dakika**, 30 gün için **yarım saat ile 1,5 saat** arası demek. Günler ayrı semboller olduğu için gerekirse paralel çalıştırılabilir.
 
 ---
 
