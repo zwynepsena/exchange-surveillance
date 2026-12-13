@@ -75,7 +75,7 @@ mvn test                             # unit tests (no Docker needed)
 mvn verify                           # + integration tests against real Kafka (Testcontainers)
 
 # 3. Run the engine against local Kafka (Ctrl+C stops it cleanly)
-mvn -q compile exec:exec             # env: KAFKA_BOOTSTRAP (localhost:9092), ENGINE_SYMBOL (BTC-TRY)
+mvn -q compile exec:exec             # env: KAFKA_BOOTSTRAP (localhost:9092), ENGINE_SYMBOLS (comma-separated; empty = all symbols)
 ```
 
 To send an order by hand:

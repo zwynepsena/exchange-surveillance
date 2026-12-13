@@ -165,12 +165,11 @@ class KafkaCrashRecoveryIT {
         }
 
         // 2. çalışma: boş defterle aç, replay et, sona kadar işle
-        OrderBook recoveredBook = new TreeMapOrderBook();
+        OrderBook recoveredBook;
         try (var producer = new KafkaProducer<String, String>(EngineApp.producerProps(bootstrap));
              var consumer = new KafkaConsumer<String, String>(consumerProps(bootstrap, symbol))) {
             KafkaEventPublisher publisher = new KafkaEventPublisher(producer, CODEC, Topics.ENGINE_EVENTS);
-            KafkaCommandConsumer loop = new KafkaCommandConsumer(consumer,
-                    new MatchingEngine(symbol, recoveredBook, publisher), publisher, CODEC);
+            KafkaCommandConsumer loop = new KafkaCommandConsumer(consumer, publisher, CODEC, symbol::equals);
             assertTrue(loop.prepare() > 0, "Yeniden başlayınca replay olmalı");
 
             long deadline = System.currentTimeMillis() + 60_000;
@@ -179,6 +178,7 @@ class KafkaCrashRecoveryIT {
             }
             assertEquals(endOffset, consumer.committed(Set.of(ORDERS_0)).get(ORDERS_0).offset());
             assertFalse(loop.isReplaying());
+            recoveredBook = loop.engine(symbol).book();
         }
 
         // Defter: birebir aynı
@@ -208,12 +208,16 @@ class KafkaCrashRecoveryIT {
     static KafkaCommandConsumer newLoop(String symbol, KafkaConsumer<String, String> consumer,
                                         KafkaProducer<String, String> producer) {
         KafkaEventPublisher publisher = new KafkaEventPublisher(producer, CODEC, Topics.ENGINE_EVENTS);
-        return new KafkaCommandConsumer(consumer, new MatchingEngine(symbol, new TreeMapOrderBook(), publisher),
-                publisher, CODEC);
+        return new KafkaCommandConsumer(consumer, publisher, CODEC, symbol::equals);
     }
 
+    /**
+     * Testler aynı container'ı paylaşır: her test yalnızca kendi sembolünü işler (filtre) ve commit'leri
+     * birbirine karışmasın diye kendi consumer group'unu kullanır.
+     */
     static Properties consumerProps(String bootstrap, String symbol) {
-        Properties p = EngineApp.consumerProps(bootstrap, symbol);
+        Properties p = EngineApp.consumerProps(bootstrap);
+        p.put(ConsumerConfig.GROUP_ID_CONFIG, "matching-engine-test-" + symbol);
         p.put(ConsumerConfig.MAX_POLL_RECORDS_CONFIG, String.valueOf(BATCH));
         return p;
     }

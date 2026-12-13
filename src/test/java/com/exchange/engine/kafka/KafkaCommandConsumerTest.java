@@ -1,7 +1,6 @@
 package com.exchange.engine.kafka;
 
 import com.exchange.engine.MatchingEngine;
-import com.exchange.engine.book.TreeMapOrderBook;
 import com.exchange.engine.command.CancelCommand;
 import com.exchange.engine.command.EngineCommand;
 import com.exchange.engine.command.NewOrderCommand;
@@ -24,6 +23,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Predicate;
 
 import static com.exchange.engine.model.Side.BUY;
 import static com.exchange.engine.model.Side.SELL;
@@ -36,15 +36,16 @@ import static org.junit.jupiter.api.Assertions.*;
 class KafkaCommandConsumerTest {
 
     static final String SYM = "BTC-TRY";
+    static final String SYM2 = "ETH-TRY";
     static final TopicPartition ORDERS_0 = new TopicPartition(Topics.ORDERS, 0);
+    static final TopicPartition ORDERS_1 = new TopicPartition(Topics.ORDERS, 1);
 
     final JsonCodec codec = new JsonCodec();
     BrokerLikeMockConsumer consumer;
     MockProducer<String, String> producer;
     KafkaCommandConsumer loop;
-    long nextOffset;
-
-    MatchingEngine engine;
+    final long[] nextOffset = new long[2];   // partition başına sıradaki offset
+    Predicate<String> symbolFilter = symbol -> true;
 
     /**
      * MockConsumer, assign() çağrılınca commit edilmiş offset'leri SİLER. Gerçek Kafka'da commit'ler broker'da,
@@ -67,30 +68,40 @@ class KafkaCommandConsumerTest {
     @BeforeEach
     void setUp() {
         consumer = new BrokerLikeMockConsumer();
-        consumer.updatePartitions(Topics.ORDERS, List.of(new PartitionInfo(Topics.ORDERS, 0, null, null, null)));
-        consumer.updateBeginningOffsets(Map.of(ORDERS_0, 0L));
+        // İki partition: çoğu test yalnızca 0'ı kullanır; çok partition'lı replay testleri ikisini de
+        consumer.updatePartitions(Topics.ORDERS, List.of(
+                new PartitionInfo(Topics.ORDERS, 0, null, null, null),
+                new PartitionInfo(Topics.ORDERS, 1, null, null, null)));
+        consumer.updateBeginningOffsets(Map.of(ORDERS_0, 0L, ORDERS_1, 0L));
 
         // autoComplete=false: gönderimler biz "tamamlanana" kadar beklemede kalır; flush() hepsini tamamlar
         producer = new MockProducer<>(false, null, new StringSerializer(), new StringSerializer());
 
         startEngine();
-        nextOffset = 0;
     }
 
-    /** Taze defter ve motorla açılış (prepare). "Yeniden başlatma"yı taklit etmek için tekrar çağrılabilir. */
+    /** Boş defterlerle açılış (prepare). "Yeniden başlatma"yı taklit etmek için tekrar çağrılabilir. */
     void startEngine() {
         KafkaEventPublisher publisher = new KafkaEventPublisher(producer, codec, Topics.ENGINE_EVENTS);
-        engine = new MatchingEngine(SYM, new TreeMapOrderBook(), publisher);
-        loop = new KafkaCommandConsumer(consumer, engine, publisher, codec);
+        loop = new KafkaCommandConsumer(consumer, publisher, codec, symbolFilter);
         loop.prepare();
     }
 
+    MatchingEngine engine() {
+        return loop.engine(SYM);
+    }
+
     void send(String symbol, EngineCommand cmd) {
-        sendRaw(codec.encodeCommand(symbol, cmd));
+        sendTo(0, symbol, cmd);
+    }
+
+    void sendTo(int partition, String symbol, EngineCommand cmd) {
+        consumer.addRecord(new ConsumerRecord<>(Topics.ORDERS, partition, nextOffset[partition]++, symbol,
+                codec.encodeCommand(symbol, cmd)));
     }
 
     void sendRaw(String json) {
-        consumer.addRecord(new ConsumerRecord<>(Topics.ORDERS, 0, nextOffset++, SYM, json));
+        consumer.addRecord(new ConsumerRecord<>(Topics.ORDERS, 0, nextOffset[0]++, SYM, json));
     }
 
     List<String> eventTypes() {
@@ -101,7 +112,11 @@ class KafkaCommandConsumerTest {
     }
 
     long committedOffset() {
-        var c = consumer.committed(Set.of(ORDERS_0)).get(ORDERS_0);
+        return committedOffset(ORDERS_0);
+    }
+
+    long committedOffset(TopicPartition tp) {
+        var c = consumer.committed(Set.of(tp)).get(tp);
         return c == null ? -1 : c.offset();
     }
 
@@ -140,8 +155,7 @@ class KafkaCommandConsumerTest {
             }
         };
         KafkaEventPublisher publisher = new KafkaEventPublisher(producer, codec, Topics.ENGINE_EVENTS);
-        loop = new KafkaCommandConsumer(consumer,
-                new MatchingEngine(SYM, new TreeMapOrderBook(), publisher), publisher, codec);
+        loop = new KafkaCommandConsumer(consumer, publisher, codec);
         send(SYM, NewOrderCommand.limit(1, 1, "o4", SELL, 100, 10));
 
         assertThrows(IllegalStateException.class, () -> loop.pollOnce(Duration.ZERO));
@@ -163,14 +177,97 @@ class KafkaCommandConsumerTest {
     }
 
     @Test
-    @DisplayName("Başka sembole ait komut atlanır")
-    void otherSymbolIsSkipped() {
-        send("ETH-TRY", NewOrderCommand.limit(1, 1, "o5", SELL, 100, 10));
+    @DisplayName("Sembol filtresi dışındaki komut atlanır, offset'i yine de geçilir")
+    void filteredSymbolIsSkipped() {
+        symbolFilter = SYM::equals;
+        startEngine();
+        send(SYM2, NewOrderCommand.limit(1, 1, "o5", SELL, 100, 10));
 
         assertEquals(0, loop.pollOnce(Duration.ZERO));
 
         assertEquals(1, loop.skippedCount());
         assertTrue(producer.history().isEmpty());
+        assertNull(loop.engine(SYM2), "Filtre dışı sembol için motor oluşturulmamalı");
+        assertEquals(1, committedOffset());
+    }
+
+    // ------------------------------------------------------------------ B2: çok sembol
+
+    @Test
+    @DisplayName("İki sembol araya karışık gelse de defterleri, id'leri ve clientOrderId kümeleri ayrıdır")
+    void symbolsHaveSeparateEngines() {
+        send(SYM, NewOrderCommand.limit(1, 1, "x", SELL, 100, 10));    // BTC: orderId 1, deftere
+        send(SYM2, NewOrderCommand.limit(2, 2, "y", BUY, 100, 10));    // ETH: karşısı boş, eşleşMEmeli
+        send(SYM2, NewOrderCommand.limit(3, 1, "x", SELL, 200, 5));    // ETH: aynı hesap+cid başka sembolde
+        send(SYM, new CancelCommand(4, 2));                            // BTC'de orderId 2 yok
+
+        assertEquals(4, loop.pollOnce(Duration.ZERO));
+
+        assertEquals(2, loop.symbolCount());
+        assertEquals(1, loop.engine(SYM).book().orderCount());
+        assertEquals(2, loop.engine(SYM2).book().orderCount());
+        assertEquals(List.of("OrderAccepted", "OrderRested",
+                        "OrderAccepted", "OrderRested",
+                        "OrderAccepted", "OrderRested",
+                        "CancelRejected"),
+                eventTypes(), "Hiç trade olmamalı; kopya reddi de olmamalı (cid kümesi sembol başına)");
+        assertTrue(producer.history().get(2).value().contains("\"orderId\":1,"),
+                "ETH motorunun id sayacı BTC'den bağımsız 1'den başlamalı");
+        assertEquals(List.of(SYM, SYM, SYM2, SYM2, SYM2, SYM2, SYM),
+                producer.history().stream().map(ProducerRecord::key).toList());
+    }
+
+    @Test
+    @DisplayName("Yeniden başlatmada her sembolün defteri kendi komutlarıyla kurulur")
+    void restartRebuildsEverySymbol() {
+        send(SYM, NewOrderCommand.limit(1, 1, "a", SELL, 100, 10));    // 0
+        send(SYM2, NewOrderCommand.limit(2, 2, "b", SELL, 50, 3));     // 1
+        send(SYM2, NewOrderCommand.limit(3, 3, "c", BUY, 50, 1));      // 2: ETH'de 1 eşleşir, 2 kalır
+        send(SYM2, new CancelCommand(4, 1));                           // 3: YENİ, ETH orderId 1
+        send(SYM, new CancelCommand(5, 1));                            // 4: YENİ, BTC orderId 1
+        restartAfterCommitted(3);
+
+        loop.pollOnce(Duration.ZERO);
+
+        assertEquals(List.of("OrderCancelled", "OrderCancelled"), eventTypes());
+        assertTrue(producer.history().get(0).value().contains("\"cancelledQuantity\":2"));
+        assertTrue(producer.history().get(1).value().contains("\"cancelledQuantity\":10"));
+        assertEquals(List.of(SYM2, SYM), producer.history().stream().map(ProducerRecord::key).toList());
+    }
+
+    // ------------------------------------------------------------------ B2: çok partition'lı replay
+
+    @Test
+    @DisplayName("KRİTİK: susturma partition başına: p0 replay'i bitince yayınlar, p1 hâlâ replay'de susar")
+    void replayMutingIsPerPartition() {
+        // p0 = BTC, p1 = ETH. Önceki çalışma p0'ı 1'e, p1'i 3'e kadar commit etmiş.
+        sendTo(0, SYM, NewOrderCommand.limit(1, 1, "a", SELL, 100, 10));    // p0@0 replay
+        sendTo(0, SYM, NewOrderCommand.limit(2, 2, "b", BUY, 100, 4));      // p0@1 YENİ: trade
+        sendTo(1, SYM2, NewOrderCommand.limit(3, 3, "c", SELL, 50, 5));     // p1@0 replay
+        sendTo(1, SYM2, NewOrderCommand.limit(4, 4, "d", BUY, 50, 2));      // p1@1 replay (trade susmalı)
+        consumer.commitSync(Map.of(ORDERS_0, new OffsetAndMetadata(1), ORDERS_1, new OffsetAndMetadata(3)));
+        startEngine();
+
+        loop.pollOnce(Duration.ZERO);
+
+        // Global bir "replay sürüyor" bayrağı olsaydı p0@1 de susardı; tek offset'e bakılsaydı p1@1 yayınlanırdı
+        assertEquals(List.of("OrderAccepted", "TradeExecuted"), eventTypes());
+        assertTrue(producer.history().stream().allMatch(r -> r.key().equals(SYM)));
+        assertEquals(2, committedOffset(ORDERS_0), "Replay'i biten p0 commit edilir");
+        assertEquals(3, committedOffset(ORDERS_1), "Replay'i süren p1'in commit'i geriye (2'ye) gitmemeli");
+        assertTrue(loop.isReplaying());
+
+        sendTo(1, SYM2, NewOrderCommand.limit(5, 5, "e", BUY, 50, 1));      // p1@2 replay
+        sendTo(1, SYM2, NewOrderCommand.limit(6, 6, "f", BUY, 50, 9));      // p1@3 YENİ: kalan 2 ile eşleşir
+        loop.pollOnce(Duration.ZERO);
+
+        assertEquals(List.of("OrderAccepted", "TradeExecuted", "OrderAccepted", "TradeExecuted", "OrderRested"),
+                eventTypes());
+        assertTrue(producer.history().get(3).value().contains("\"quantity\":2"),
+                "p1 defteri replay ile doğru kurulmuş olmalı (5 - 2 - 1 = 2 kalan)");
+        assertEquals(4, committedOffset(ORDERS_1));
+        assertFalse(loop.isReplaying());
+        assertEquals(4, loop.replayedCount());
     }
 
     // ------------------------------------------------------------------ K3: yeniden başlatma = baştan replay
@@ -197,7 +294,7 @@ class KafkaCommandConsumerTest {
                 "Kalan 6: defter replay ile doğru kurulmuş demektir (boş defter olsaydı CancelRejected çıkardı)");
         assertEquals(2, loop.replayedCount());
         assertEquals(3, committedOffset());
-        assertEquals(0, engine.book().orderCount());
+        assertEquals(0, engine().book().orderCount());
     }
 
     @Test
@@ -223,7 +320,7 @@ class KafkaCommandConsumerTest {
         assertEquals(6, committedOffset());
         assertFalse(loop.isReplaying());
         assertEquals(5, loop.replayedCount());
-        assertEquals(102, engine.book().bestPrice(SELL));
+        assertEquals(102, engine().book().bestPrice(SELL));
     }
 
     @Test
@@ -256,6 +353,6 @@ class KafkaCommandConsumerTest {
         String rejected = producer.history().get(0).value();
         assertTrue(rejected.contains("\"clientOrderId\":\"sim-7\""), rejected);
         assertTrue(rejected.contains("\"reason\":\"DUPLICATE_CLIENT_ORDER_ID\""), rejected);
-        assertEquals(0, engine.book().orderCount());
+        assertEquals(0, engine().book().orderCount());
     }
 }

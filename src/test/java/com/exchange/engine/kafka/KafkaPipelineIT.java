@@ -1,7 +1,5 @@
 package com.exchange.engine.kafka;
 
-import com.exchange.engine.MatchingEngine;
-import com.exchange.engine.book.TreeMapOrderBook;
 import com.exchange.engine.command.CancelCommand;
 import com.exchange.engine.command.NewOrderCommand;
 import org.apache.kafka.clients.admin.Admin;
@@ -71,13 +69,12 @@ class KafkaPipelineIT {
         // 2. Motoru gerçek Kafka'ya bağla, komutlar bitene kadar döndür
         TopicPartition orders0 = new TopicPartition(Topics.ORDERS, 0);
         try (var producer = new KafkaProducer<String, String>(EngineApp.producerProps(bootstrap));
-             var consumer = new KafkaConsumer<String, String>(EngineApp.consumerProps(bootstrap, SYM))) {
+             var consumer = new KafkaConsumer<String, String>(EngineApp.consumerProps(bootstrap))) {
             consumer.assign(List.of(orders0));
             consumer.seekToBeginning(List.of(orders0));
 
             KafkaEventPublisher publisher = new KafkaEventPublisher(producer, codec, Topics.ENGINE_EVENTS);
-            KafkaCommandConsumer loop = new KafkaCommandConsumer(consumer,
-                    new MatchingEngine(SYM, new TreeMapOrderBook(), publisher), publisher, codec);
+            KafkaCommandConsumer loop = new KafkaCommandConsumer(consumer, publisher, codec);
 
             int processed = 0;
             long deadline = System.currentTimeMillis() + 30_000;

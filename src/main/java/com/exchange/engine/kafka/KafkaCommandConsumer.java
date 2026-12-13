@@ -1,6 +1,7 @@
 package com.exchange.engine.kafka;
 
 import com.exchange.engine.MatchingEngine;
+import com.exchange.engine.book.TreeMapOrderBook;
 import com.exchange.engine.command.CancelCommand;
 import com.exchange.engine.command.NewOrderCommand;
 import org.apache.kafka.clients.consumer.Consumer;
@@ -17,10 +18,16 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
 
 /**
- * "orders" topic'ini okuyup komutları motora veren döngü. TEK THREAD'de çalışır (PLAN, Karar 4):
+ * "orders" topic'ini okuyup komutları motorlara veren döngü. TEK THREAD'de çalışır (PLAN, Karar 4):
  * motor thread-safe değil ve olmasına gerek yok.
+ *
+ * ÇOK SEMBOL (B2, SIMULATION.md §4): her sembolün kendi MatchingEngine'i ve defteri vardır; bir sembolün ilk
+ * komutu geldiğinde oluşturulur. Her motor yalnızca kendi sembolünün komutlarını, geliş sırasıyla görür
+ * (aynı sembolün komutları key = sembol sayesinde hep aynı partition'dadır), bu yüzden determinizm korunur.
+ * İsteğe bağlı sembol filtresiyle semboller birden fazla sürece bölünebilir; filtre dışı semboller atlanır.
  *
  * Her poll turunda sıra (PLAN, kritik nokta 3):
  *   1. Gelen bütün komutları sırayla motora ver
@@ -30,7 +37,8 @@ import java.util.Set;
  * (at-least-once). Motor deterministik olduğu için tekrar yazılan olaylar BİREBİR aynıdır;
  * okuyan taraf (ör. tradeId ile) tekrarı ayıklayabilir.
  *
- * YENİDEN BAŞLATMA = BAŞTAN REPLAY (K3). prepare() "orders"ı en baştan okumaya ayarlar:
+ * YENİDEN BAŞLATMA = BAŞTAN REPLAY (K3). prepare() "orders"ı en baştan okumaya ayarlar. Aşağıdaki kurallar
+ * HER PARTITION İÇİN AYRI işler (bir partition replay'i bitirmişken diğeri sürüyor olabilir):
  *   - Daha önce commit edilmiş offset'ten önceki komutlar motora yine verilir (defter birebir yeniden kurulur)
  *     ama olayları YAYINLANMAZ: onlar zaten engine-events'te.
  *   - Commit edilmiş offset'e ulaşınca yayın normal devam eder.
@@ -50,9 +58,12 @@ public final class KafkaCommandConsumer implements Runnable {
     private static final Duration POLL_TIMEOUT = Duration.ofMillis(200);
 
     private final Consumer<String, String> consumer;
-    private final MatchingEngine engine;
     private final KafkaEventPublisher publisher;
     private final JsonCodec codec;
+    private final Predicate<String> acceptsSymbol;
+
+    /** sembol → motor. Yalnızca get/computeIfAbsent; üzerinde iterasyonla karar verilmez (determinizm). */
+    private final Map<String, MatchingEngine> engines = new HashMap<>();
 
     /** partition → bu offset'ten ÖNCEKİ komutlar replay (olay yayınlanmaz). Boşsa replay yok. */
     private final Map<TopicPartition, Long> replayUntil = new HashMap<>();
@@ -61,19 +72,35 @@ public final class KafkaCommandConsumer implements Runnable {
     private long skipped;
     private long replayed;
 
-    public KafkaCommandConsumer(Consumer<String, String> consumer, MatchingEngine engine,
-                                KafkaEventPublisher publisher, JsonCodec codec) {
+    /** Bütün sembolleri işler. */
+    public KafkaCommandConsumer(Consumer<String, String> consumer, KafkaEventPublisher publisher, JsonCodec codec) {
+        this(consumer, publisher, codec, symbol -> true);
+    }
+
+    /** Yalnızca acceptsSymbol'ün kabul ettiği sembolleri işler; diğerleri atlanır. */
+    public KafkaCommandConsumer(Consumer<String, String> consumer, KafkaEventPublisher publisher, JsonCodec codec,
+                                Predicate<String> acceptsSymbol) {
         this.consumer = consumer;
-        this.engine = engine;
         this.publisher = publisher;
         this.codec = codec;
+        this.acceptsSymbol = acceptsSymbol;
+    }
+
+    /** Sembolün motoru; o sembol için henüz komut gelmediyse null. */
+    public MatchingEngine engine(String symbol) {
+        return engines.get(symbol);
+    }
+
+    /** Motoru oluşturulmuş sembol sayısı. */
+    public int symbolCount() {
+        return engines.size();
     }
 
     /**
      * Açılış: "orders"ın bütün partition'larını atar, daha önce commit edilmiş offset'leri replay hedefi
      * olarak kaydeder ve en baştan okumaya ayarlar. Döngüden (run / pollOnce) önce BİR KEZ çağrılır.
      *
-     * Grup üyeliği (subscribe) yerine doğrudan atama: bu sembolün tek motoru biziz, rebalance istemiyoruz.
+     * Grup üyeliği (subscribe) yerine doğrudan atama: bu sembollerin tek motoru biziz, rebalance istemiyoruz.
      * Offset commit'i yine group.id üzerinden çalışır.
      *
      * @return replay edilecek toplam komut sayısı (0 = motor ilk kez çalışıyor)
@@ -195,10 +222,12 @@ public final class KafkaCommandConsumer implements Runnable {
             skip(record, e.getMessage(), replaying);
             return false;
         }
-        if (!engine.symbol().equals(inbound.symbol())) {
-            skip(record, "Sembol bu motora ait değil: " + inbound.symbol(), replaying);
+        if (!acceptsSymbol.test(inbound.symbol())) {
+            skip(record, "Sembol bu sürecin filtresi dışında: " + inbound.symbol(), replaying);
             return false;
         }
+        MatchingEngine engine = engines.computeIfAbsent(inbound.symbol(),
+                symbol -> new MatchingEngine(symbol, new TreeMapOrderBook(), publisher));
         switch (inbound.command()) {
             case NewOrderCommand c -> engine.submit(c);
             case CancelCommand c -> engine.cancel(c);
