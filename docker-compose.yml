@@ -13,7 +13,7 @@ name: borsa-eslestirme
 
 services:
   kafka:
-    image: apache/kafka:4.0.0          # Kafka 4: yalnızca KRaft modu, Zookeeper yok
+    image: apache/kafka:4.0.2          # Kafka 4: yalnızca KRaft modu, Zookeeper yok. 4.0.2: KAFKA-19888 düzeltmesi (README)
     container_name: kafka
     ports:
       - "9092:9092"
@@ -58,7 +58,7 @@ services:
   # Partition = 1: şimdilik tek sembol var. Anahtar (key) = sembol olacak; aynı sembolün
   # bütün komutları aynı partition'a gider ve sıra korunur (PLAN, kritik nokta 5).
   kafka-init:
-    image: apache/kafka:4.0.0
+    image: apache/kafka:4.0.2
     depends_on:
       kafka:
         condition: service_healthy

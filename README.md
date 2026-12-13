@@ -122,6 +122,10 @@ Output (all under `data/`):
 
 **Feature engineering (B3) reads only these files, never Kafka.** For fast parameter tuning without Kafka, `--engine local` runs the same simulation on a Python copy of the engine and writes to `data/local/`; that data is not used for training.
 
+#### Why Kafka is pinned to 4.0.2
+
+The first full 30-day run (on Kafka 4.0.0) stopped during day 13. The broker's group coordinator hit [KAFKA-19888](https://issues.apache.org/jira/browse/KAFKA-19888): after the clock stepped backwards (common inside Docker's VM on a Mac), it tried to record a negative queue time in a metrics histogram and threw. From then on it answered every offset commit with an "unknown server error", and only a broker restart clears that state. The engine did what it is designed to do: it does not commit what it cannot confirm, so it stopped, and nothing was lost (a restart replays from the last commit). The half-generated day, however, had already used up its symbol in the journal. So we pinned the broker, in `docker-compose.yml` and in the Testcontainers ITs, to **4.0.2**, the smallest upgrade containing the fix (also in 4.1.2 and 4.2.0), and regenerated all 30 days from an empty journal. The engine's stop-on-commit-failure behaviour was deliberately left unchanged.
+
 ---
 
 ## Design decisions

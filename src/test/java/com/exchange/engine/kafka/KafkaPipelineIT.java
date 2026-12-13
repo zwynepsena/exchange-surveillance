@@ -41,7 +41,7 @@ class KafkaPipelineIT {
     static final String SYM = "BTC-TRY";
 
     @Container
-    static final KafkaContainer KAFKA = new KafkaContainer("apache/kafka:4.0.0");
+    static final KafkaContainer KAFKA = new KafkaContainer("apache/kafka:4.0.2");
 
     @BeforeAll
     static void createTopics() throws Exception {

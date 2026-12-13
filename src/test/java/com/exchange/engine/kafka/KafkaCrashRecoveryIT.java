@@ -50,7 +50,7 @@ class KafkaCrashRecoveryIT {
     static final int BATCH = 25;   // max.poll.records: çökme noktası tur sınırına denk gelsin diye küçük
 
     @Container
-    static final KafkaContainer KAFKA = new KafkaContainer("apache/kafka:4.0.0");
+    static final KafkaContainer KAFKA = new KafkaContainer("apache/kafka:4.0.2");
 
     static final JsonCodec CODEC = new JsonCodec();
     static final TopicPartition ORDERS_0 = new TopicPartition(Topics.ORDERS, 0);
