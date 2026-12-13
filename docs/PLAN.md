@@ -81,14 +81,15 @@
 - [x] `docker-compose.yml`: tek Kafka broker (KRaft modu, Zookeeper’sız) + Kafka UI (topic’leri tarayıcıdan görmek için)
 - [x] Topic’ler: `orders`, `engine-events` (ikisi de `retention.ms=-1`: journal hiç silinmez)
 
-### K2 — Java tarafı ✏️ *sıradaki*
-- [ ] JSON ↔ komut/olay dönüşümü (Jackson)
-- [ ] `KafkaEventPublisher implements EventListener`: olayları `engine-events`'e yazar
-- [ ] `KafkaCommandConsumer`: `orders`'tan okur, tek thread'de motora verir
-- [ ] Offset yönetimi: bir komut işlendikten **sonra** offset commit edilir
-- [ ] Testcontainers ile gerçek Kafka'ya karşı entegrasyon testi
+### K2 — Java tarafı ✅
+- [x] JSON ↔ komut/olay dönüşümü (Jackson): `JsonCodec`. Tam sayı olmayan fiyat/miktar reddedilir
+- [x] `KafkaEventPublisher implements EventListener`: olayları `engine-events`'e yazar (key = sembol)
+- [x] `KafkaCommandConsumer`: `orders`'tan okur, tek thread'de motora verir. Bozuk ya da başka sembole ait mesaj loglanıp atlanır
+- [x] Offset yönetimi: komutlar işlenir → olaylar `flush` edilir → **ancak sonra** offset commit edilir. Olay yazılamazsa commit edilmez
+- [x] Testcontainers ile gerçek Kafka'ya karşı entegrasyon testi (`KafkaPipelineIT`, `mvn verify`)
+- [x] `EngineApp` (`mvn -q compile exec:exec`). Daha önce çalışmışsa başlamayı reddeder: boş defterle devam etmek yanlış sonuç verir (K3 çözecek)
 
-### K3 — Dayanıklılık
+### K3 — Dayanıklılık ✏️ *sıradaki*
 - [ ] Snapshot: belirli aralıklarla defterin durumu ve son offset dosyaya yazılır
 - [ ] Açılışta: snapshot yükle → o offset'ten itibaren `orders`'ı tekrar oku
 - [ ] **Çökme testi:** motoru rastgele bir anda öldür, yeniden başlat, defterin aynı olduğunu doğrula
