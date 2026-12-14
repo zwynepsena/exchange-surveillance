@@ -4,10 +4,15 @@ B5 panel (Streamlit): price, alerts and their explanations.
   uv run surveillance panel            # then open http://localhost:8501
 
 Modes:
-  * Live: follows the engine-events and alerts topics (start `surveillance live` and a simulation first).
   * Replay: scores one day from data/raw with the frozen model, the same code the live detector runs. Ground-truth
     labels can be shown next to the alerts; they are read from the label files for evaluation only and never reach
     the detector.
+  * Live: follows the engine-events and alerts topics (start `surveillance live` and a simulation first).
+
+Layout: the price chart (alerted windows shaded) sits above an alert lane on the same time axis, with one row per
+account and one mark per alerted 5-minute window. With ground truth on, the marks are coloured: correct alert,
+false alarm, or missed episode window. Selecting an alert in the table shows its full explanation and draws that
+account's orders, cancels and trades on the price chart.
 """
 from __future__ import annotations
 
@@ -16,6 +21,7 @@ import threading
 import uuid
 from collections import deque
 
+import altair as alt
 import pandas as pd
 import pyarrow.parquet as pq
 import streamlit as st
@@ -23,39 +29,84 @@ import streamlit as st
 from marketcore.rawdata import events_path, label_path
 from surveillance import dataset, live
 from surveillance.explain import TZ, window_label
+from surveillance.features import WINDOW_MS, build_features
 
 st.set_page_config(page_title="Market surveillance", layout="wide")
 
-
-def _to_time(ms: pd.Series) -> pd.Series:
-    return pd.to_datetime(ms, unit="ms", utc=True).dt.tz_convert(TZ)
-
-
-def _alerts_table(alerts: list[dict]) -> pd.DataFrame:
-    if not alerts:
-        return pd.DataFrame(columns=["window", "account", "score", "summary"])
-    df = pd.DataFrame(alerts)
-    df["window"] = df["windowStart"].map(window_label)
-    return df.rename(columns={"accountId": "account"})
+TICK_TRY = 0.01                     # 1 tick = 0.01 TRY (SIMULATION.md §1)
+STATUS_COLORS = {"correct alert": "#1b9e77", "false alarm": "#d95f02", "missed episode": "#7570b3",
+                 "alert": "#d95f02"}
+MARK_COLORS = {"buy order": "#1f77b4", "sell order": "#d62728", "cancel": "#7f7f7f", "trade": "#111111"}
 
 
-def _show_alert_details(df: pd.DataFrame, limit: int = 30) -> None:
-    for _, a in df.sort_values("score", ascending=False).head(limit).iterrows():
-        title = f"{a['window']} · account {a['account']} · score {a['score']:.2f}"
-        if "truth" in a and isinstance(a["truth"], str):
-            title += f" · truth: {a['truth']}"
-        with st.expander(title):
-            st.write(a["summary"])
-            st.dataframe(pd.DataFrame(a["reasons"])[["text", "feature", "value", "shap"]], hide_index=True)
+def _local(ms) -> pd.Series:
+    """Epoch ms → naive Istanbul wall-clock time (Vega shows naive times as they are, whatever the browser's zone)."""
+    return pd.to_datetime(pd.Series(ms), unit="ms", utc=True).dt.tz_convert(TZ).dt.tz_localize(None)
 
 
-# ---------------------------------------------------------------------- replay
+# ---------------------------------------------------------------------- charts
+
+def price_chart(price: pd.DataFrame, bands: pd.DataFrame, marks: pd.DataFrame | None, height: int = 300):
+    """price: time, price_try. bands: start, end, tooltip. marks: time, price_try, kind, detail."""
+    lo, hi = price["price_try"].min(), price["price_try"].max()
+    pad = max((hi - lo) * 0.05, 0.05)
+    if marks is not None and len(marks):
+        lo, hi = min(lo, marks["price_try"].min()), max(hi, marks["price_try"].max())
+    y = alt.Y("price_try:Q", title="price (TRY)", scale=alt.Scale(domain=[lo - pad, hi + pad], zero=False))
+    x = alt.X("time:T", title=None, axis=alt.Axis(format="%H:%M"))
+    layers = []
+    if len(bands):
+        layers.append(alt.Chart(bands).mark_rect(color="#f4a261", opacity=0.18).encode(
+            x="start:T", x2="end:T", tooltip=[alt.Tooltip("tooltip:N", title="alerted window")]))
+    layers.append(alt.Chart(price).mark_line(color="#264653", strokeWidth=1.2).encode(
+        x=x, y=y, tooltip=[alt.Tooltip("time:T", format="%H:%M:%S"), alt.Tooltip("price_try:Q", format=".2f")]))
+    if marks is not None and len(marks):
+        layers.append(alt.Chart(marks).mark_point(filled=True, size=45, opacity=0.85).encode(
+            x="time:T", y="price_try:Q",
+            color=alt.Color("kind:N", title="selected account",
+                            scale=alt.Scale(domain=list(MARK_COLORS), range=list(MARK_COLORS.values()))),
+            shape=alt.Shape("kind:N", legend=None,
+                            scale=alt.Scale(domain=list(MARK_COLORS),
+                                            range=["triangle-up", "triangle-down", "cross", "circle"])),
+            tooltip=["kind", alt.Tooltip("time:T", format="%H:%M:%S"), alt.Tooltip("price_try:Q", format=".2f"),
+                     "detail"]))
+    return alt.layer(*layers).properties(height=height)
+
+
+def alert_lane(lane: pd.DataFrame, selected: int | None):
+    """lane: account, start, end, status, score. One row per account."""
+    order = (lane.groupby("account")["start"].min().sort_values().index.astype(str).tolist())
+    domain = [s for s in STATUS_COLORS if s in set(lane["status"])]
+    base = alt.Chart(lane.assign(account=lane["account"].astype(str),
+                                 sel=lane["account"].eq(selected) if selected is not None else False))
+    rects = base.mark_rect(height=9).encode(
+        x=alt.X("start:T", title="time (Istanbul)", axis=alt.Axis(format="%H:%M")), x2="end:T",
+        y=alt.Y("account:N", sort=order, title="account", axis=alt.Axis(labelFontSize=9)),
+        color=alt.Color("status:N", title="window", scale=alt.Scale(domain=domain,
+                                                                     range=[STATUS_COLORS[s] for s in domain])),
+        stroke=alt.condition("datum.sel", alt.value("black"), alt.value(None)),
+        tooltip=["account", "status", alt.Tooltip("start:T", format="%H:%M", title="window start"),
+                 alt.Tooltip("score:Q", format=".2f")])
+    return rects.properties(height=max(60, 13 * len(order)))
+
+
+# ---------------------------------------------------------------------- replay data
 
 @st.cache_data(show_spinner="Scoring the day with the frozen model…")
-def _replay(day: int) -> tuple[pd.DataFrame, list[dict]]:
+def _replay(day: int) -> dict:
     events = pq.read_table(events_path(dataset.DATA / "raw", day)).to_pylist()
-    trades = pd.DataFrame([e for e in events if e["type"] == "TradeExecuted"])[["timestamp", "price", "quantity"]]
-    return trades, live.score_events(events)
+    ev = pd.DataFrame(events)
+    trades = ev[ev["type"] == "TradeExecuted"][["timestamp", "price", "quantity", "makerAccountId",
+                                                "takerAccountId", "takerSide"]]
+    orders = ev[ev["type"] == "OrderAccepted"][["timestamp", "orderId", "accountId", "side", "orderType", "price",
+                                               "quantity"]]
+    cancels = ev[(ev["type"] == "OrderCancelled") & (ev["reason"] == "USER_REQUESTED")][
+        ["timestamp", "orderId", "cancelledQuantity"]].merge(
+        orders[["orderId", "accountId", "side", "price"]], on="orderId", how="left")
+    # (account, window) pairs with activity: the rows the detector scores (same FeatureBuilder), for missed episodes
+    active = {(r["account_id"], r["window_start"]) for r in build_features(events)}
+    return {"trades": trades, "orders": orders, "cancels": cancels, "alerts": live.score_events(events),
+            "active": active}
 
 
 @st.cache_data
@@ -64,33 +115,120 @@ def _truth(symbol: str) -> pd.DataFrame:
     rows = []
     for ep in eps.itertuples():
         for acc in ep.account_ids:
-            for w in range(ep.start_ts // 300_000, ep.end_ts // 300_000 + 1):
-                rows.append({"account": int(acc), "windowStart": w * 300_000, "truth": f"{ep.type}/{ep.variant}"})
+            for w in range(ep.start_ts // WINDOW_MS, ep.end_ts // WINDOW_MS + 1):
+                rows.append({"account": int(acc), "windowStart": w * WINDOW_MS, "truth": f"{ep.type}/{ep.variant}"})
     return pd.DataFrame(rows).drop_duplicates(["account", "windowStart"])
+
+
+def _price_series(trades: pd.DataFrame) -> pd.DataFrame:
+    """Last trade price per second (keeps the chart light; a day has ~20k trades)."""
+    t = trades.assign(sec=trades["timestamp"] // 1000).groupby("sec", as_index=False)["price"].last()
+    return pd.DataFrame({"time": _local(t["sec"] * 1000).to_numpy(), "price_try": t["price"].to_numpy() * TICK_TRY})
+
+
+def _account_marks(data: dict, account: int) -> pd.DataFrame:
+    o = data["orders"][(data["orders"]["accountId"] == account) & data["orders"]["price"].notna()]
+    o = o[o["orderType"] == "LIMIT"]
+    c = data["cancels"][data["cancels"]["accountId"] == account]
+    t = data["trades"][(data["trades"]["makerAccountId"] == account) | (data["trades"]["takerAccountId"] == account)]
+    parts = [
+        pd.DataFrame({"ms": o["timestamp"], "price": o["price"],
+                      "kind": o["side"].map({"BUY": "buy order", "SELL": "sell order"}),
+                      "detail": "qty " + o["quantity"].astype(int).astype(str)}),
+        pd.DataFrame({"ms": c["timestamp"], "price": c["price"], "kind": "cancel",
+                      "detail": "cancelled " + c["cancelledQuantity"].astype(int).astype(str)}),
+        pd.DataFrame({"ms": t["timestamp"], "price": t["price"], "kind": "trade",
+                      "detail": "qty " + t["quantity"].astype(int).astype(str)}),
+    ]
+    m = pd.concat(parts, ignore_index=True)
+    return pd.DataFrame({"time": _local(m["ms"]).to_numpy(), "price_try": m["price"].to_numpy() * TICK_TRY,
+                         "kind": m["kind"].to_numpy(), "detail": m["detail"].to_numpy()})
+
+
+def _bands(alerts: pd.DataFrame) -> pd.DataFrame:
+    if not len(alerts):
+        return pd.DataFrame(columns=["start", "end", "tooltip"])
+    g = alerts.groupby("windowStart").agg(n=("account", "size"),
+                                          accounts=("account", lambda a: ", ".join(map(str, sorted(a)))))
+    return pd.DataFrame({"start": _local(g.index).to_numpy(), "end": _local(g.index + WINDOW_MS).to_numpy(),
+                         "tooltip": [f"{n} alert(s): {a}" for n, a in zip(g["n"], g["accounts"])]})
+
+
+def _detail(a: pd.Series) -> None:
+    st.markdown(f"**{a['window']} · account {a['account']} · score {a['score']:.2f}**"
+                + (f" · truth: {a['truth']}" if isinstance(a.get("truth"), str) else ""))
+    st.write(a["summary"])
+    st.dataframe(pd.DataFrame(a["reasons"])[["text", "feature", "value", "shap"]], hide_index=True, width="stretch")
 
 
 def replay_page() -> None:
     days = dataset.manifest_days()
     labels = {f"{d['symbol']} ({d['split']})": d for d in days}
-    choice = st.sidebar.selectbox("Day", list(labels), index=len(labels) - 1)
-    d = labels[choice]
+    d = labels[st.sidebar.selectbox("Day", list(labels), index=len(labels) - 1)]
     show_truth = st.sidebar.checkbox("Show ground truth (evaluation only)", value=False)
-    trades, alerts = _replay(d["day"])
+    data = _replay(d["day"])
+
+    alerts = pd.DataFrame(data["alerts"])
+    if len(alerts):
+        alerts = alerts.rename(columns={"accountId": "account"})
+        alerts["window"] = alerts["windowStart"].map(window_label)
+    else:
+        alerts = pd.DataFrame(columns=["account", "windowStart", "window", "score", "summary", "reasons"])
+    missed = pd.DataFrame(columns=["account", "windowStart", "truth"])
+    if show_truth:
+        truth = _truth(d["symbol"])
+        alerts = alerts.merge(truth, on=["account", "windowStart"], how="left")
+        alerts["status"] = alerts["truth"].notna().map({True: "correct alert", False: "false alarm"})
+        alerts["truth"] = alerts["truth"].fillna("none (false alarm)")
+        positive = truth[[k in data["active"] for k in zip(truth["account"], truth["windowStart"])]]
+        hit = set(zip(alerts["account"], alerts["windowStart"]))
+        missed = positive[[k not in hit for k in zip(positive["account"], positive["windowStart"])]]
+    else:
+        alerts["status"] = "alert"
+
     st.subheader(f"{d['symbol']} — replay from data/raw")
-    price = trades.assign(time=_to_time(trades["timestamp"]), price=trades["price"] / 100).set_index("time")["price"]
-    st.line_chart(price, height=260)
-    df = _alerts_table(alerts)
-    if show_truth and len(df):
-        df = df.merge(_truth(d["symbol"]), on=["account", "windowStart"], how="left")
-        df["truth"] = df["truth"].fillna("normal (false positive)")
-    c1, c2, c3 = st.columns(3)
-    c1.metric("alerts", len(df))
-    c2.metric("accounts flagged", df["account"].nunique() if len(df) else 0)
-    if show_truth and len(df):
-        c3.metric("alerts on a real episode", int((df["truth"] != "normal (false positive)").sum()))
-    cols = ["window", "account", "score", "summary"] + (["truth"] if show_truth and len(df) else [])
-    st.dataframe(df[cols] if len(df) else df, hide_index=True, width="stretch")
-    _show_alert_details(df)
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("alerts (account × 5-min window)", len(alerts))
+    c2.metric("accounts flagged", alerts["account"].nunique())
+    if show_truth:
+        c3.metric("correct alerts", int((alerts["status"] == "correct alert").sum()))
+        c4.metric("missed episode windows", len(missed))
+
+    st.caption("Alerts, highest score first. Select a row to see its full explanation and that account's activity "
+               "on the chart.")
+    table = alerts.sort_values("score", ascending=False).reset_index(drop=True)
+    cols = ["window", "account", "score"] + (["truth"] if show_truth else []) + ["summary"]
+    picked = st.dataframe(table[cols], hide_index=True, width="stretch", height=260, on_select="rerun",
+                          selection_mode="single-row",
+                          column_config={"score": st.column_config.NumberColumn(format="%.2f"),
+                                         "summary": st.column_config.TextColumn(width="large")})
+    rows = picked.selection.rows if picked is not None else []
+    selected = table.iloc[rows[0]] if rows else None
+
+    accounts = sorted(set(alerts["account"]) | set(missed["account"]))
+    default = accounts.index(int(selected["account"])) + 1 if selected is not None else 0
+    account = st.sidebar.selectbox("Show an account's orders on the chart", ["none"] + accounts, index=default)
+    account = None if account == "none" else int(account)
+
+    marks = _account_marks(data, account) if account is not None else None
+    lane = pd.concat([
+        pd.DataFrame({"account": alerts["account"], "ws": alerts["windowStart"], "status": alerts["status"],
+                      "score": alerts["score"]}),
+        pd.DataFrame({"account": missed["account"], "ws": missed["windowStart"], "status": "missed episode",
+                      "score": float("nan")}),
+    ], ignore_index=True)
+    lane["start"], lane["end"] = _local(lane["ws"]).to_numpy(), _local(lane["ws"] + WINDOW_MS).to_numpy()
+    chart = price_chart(_price_series(data["trades"]), _bands(alerts), marks)
+    if len(lane):
+        chart = alt.vconcat(chart, alert_lane(lane.drop(columns="ws"), account)).resolve_scale(x="shared")
+    st.altair_chart(chart, width="stretch")
+    st.caption("Shaded: 5-minute windows with at least one alert (hover for the accounts). Lane: one row per "
+               "account" + (" — green correct alert, orange false alarm, purple missed episode window."
+                            if show_truth else "."))
+
+    if selected is not None:
+        with st.container(border=True):
+            _detail(selected)
 
 
 # ---------------------------------------------------------------------- live
@@ -147,14 +285,19 @@ def live_page() -> None:
             return
         sym = st.selectbox("Symbol", symbols, index=len(symbols) - 1, key="live_symbol")
         t = pd.DataFrame(trades[sym], columns=["timestamp", "price"])
-        st.line_chart(t.assign(time=_to_time(t["timestamp"]), price=t["price"] / 100).set_index("time")["price"],
-                      height=260)
-        df = _alerts_table([a for a in alerts if a["symbol"] == sym])
-        st.metric("alerts", len(df))
-        st.dataframe(df[["window", "account", "score", "summary"]] if len(df) else df, hide_index=True,
-                     width="stretch")
-        if len(df):
-            _show_alert_details(df, limit=10)
+        a = pd.DataFrame([x for x in alerts if x["symbol"] == sym])
+        if len(a):
+            a = a.rename(columns={"accountId": "account"})
+            a["window"] = a["windowStart"].map(window_label)
+        st.altair_chart(price_chart(_price_series(t), _bands(a) if len(a) else _bands(pd.DataFrame()), None),
+                        width="stretch")
+        st.metric("alerts", len(a))
+        if len(a):
+            st.dataframe(a.sort_values("windowStart", ascending=False)[["window", "account", "score", "summary"]],
+                         hide_index=True, width="stretch",
+                         column_config={"summary": st.column_config.TextColumn(width="large")})
+            with st.expander("Latest alert in full"):
+                _detail(a.sort_values("windowStart").iloc[-1])
     _draw()
 
 
