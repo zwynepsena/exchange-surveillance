@@ -9,10 +9,10 @@ Modes:
     the detector.
   * Live: follows the engine-events and alerts topics (start `surveillance live` and a simulation first).
 
-Layout: the price chart (alerted windows shaded) sits above an alert lane on the same time axis, with one row per
-account and one mark per alerted 5-minute window. With ground truth on, the marks are coloured: correct alert,
-false alarm, or missed episode window. Selecting an alert in the table shows its full explanation and draws that
-account's orders, cancels and trades on the price chart.
+Layout: the price chart sits above an alert lane on the same time axis, with one row per account and one mark per
+alerted 5-minute window. With ground truth on, the marks are coloured: correct alert, false alarm, or missed episode
+window. Selecting an alert (or an account) shades only that account's windows on the price chart, in the same
+colours, and draws its orders, cancels and trades.
 """
 from __future__ import annotations
 
@@ -46,8 +46,12 @@ def _local(ms) -> pd.Series:
 
 # ---------------------------------------------------------------------- charts
 
+PRICE_COLOR = "#4fc3f7"            # light blue: readable on Streamlit's dark and light themes
+
+
 def price_chart(price: pd.DataFrame, bands: pd.DataFrame, marks: pd.DataFrame | None, height: int = 300):
-    """price: time, price_try. bands: start, end, tooltip. marks: time, price_try, kind, detail."""
+    """price: time, price_try. bands (the selected account's alerted windows): start, end, status, tooltip.
+    marks: time, price_try, kind, detail."""
     lo, hi = price["price_try"].min(), price["price_try"].max()
     pad = max((hi - lo) * 0.05, 0.05)
     if marks is not None and len(marks):
@@ -56,9 +60,13 @@ def price_chart(price: pd.DataFrame, bands: pd.DataFrame, marks: pd.DataFrame | 
     x = alt.X("time:T", title=None, axis=alt.Axis(format="%H:%M"))
     layers = []
     if len(bands):
-        layers.append(alt.Chart(bands).mark_rect(color="#f4a261", opacity=0.18).encode(
-            x="start:T", x2="end:T", tooltip=[alt.Tooltip("tooltip:N", title="alerted window")]))
-    layers.append(alt.Chart(price).mark_line(color="#264653", strokeWidth=1.2).encode(
+        domain = [s for s in STATUS_COLORS if s in set(bands["status"])]
+        layers.append(alt.Chart(bands).mark_rect(opacity=0.28).encode(
+            x="start:T", x2="end:T",
+            color=alt.Color("status:N", legend=None,
+                            scale=alt.Scale(domain=domain, range=[STATUS_COLORS[s] for s in domain])),
+            tooltip=[alt.Tooltip("tooltip:N", title="window")]))
+    layers.append(alt.Chart(price).mark_line(color=PRICE_COLOR, strokeWidth=1.6).encode(
         x=x, y=y, tooltip=[alt.Tooltip("time:T", format="%H:%M:%S"), alt.Tooltip("price_try:Q", format=".2f")]))
     if marks is not None and len(marks):
         layers.append(alt.Chart(marks).mark_point(filled=True, size=45, opacity=0.85).encode(
@@ -145,13 +153,16 @@ def _account_marks(data: dict, account: int) -> pd.DataFrame:
                          "kind": m["kind"].to_numpy(), "detail": m["detail"].to_numpy()})
 
 
-def _bands(alerts: pd.DataFrame) -> pd.DataFrame:
-    if not len(alerts):
-        return pd.DataFrame(columns=["start", "end", "tooltip"])
-    g = alerts.groupby("windowStart").agg(n=("account", "size"),
-                                          accounts=("account", lambda a: ", ".join(map(str, sorted(a)))))
-    return pd.DataFrame({"start": _local(g.index).to_numpy(), "end": _local(g.index + WINDOW_MS).to_numpy(),
-                         "tooltip": [f"{n} alert(s): {a}" for n, a in zip(g["n"], g["accounts"])]})
+NO_BANDS = pd.DataFrame(columns=["start", "end", "status", "tooltip"])
+
+
+def _account_bands(lane: pd.DataFrame, account: int | None) -> pd.DataFrame:
+    """Only the selected account's windows (alerts, and missed episode windows with ground truth on)."""
+    if account is None or not len(lane):
+        return NO_BANDS
+    w = lane[lane["account"] == account]
+    return pd.DataFrame({"start": w["start"].to_numpy(), "end": w["end"].to_numpy(), "status": w["status"].to_numpy(),
+                         "tooltip": [f"{s} (score {x:.2f})" if x == x else s for s, x in zip(w["status"], w["score"])]})
 
 
 def _detail(a: pd.Series) -> None:
@@ -218,13 +229,14 @@ def replay_page() -> None:
                       "score": float("nan")}),
     ], ignore_index=True)
     lane["start"], lane["end"] = _local(lane["ws"]).to_numpy(), _local(lane["ws"] + WINDOW_MS).to_numpy()
-    chart = price_chart(_price_series(data["trades"]), _bands(alerts), marks)
+    chart = price_chart(_price_series(data["trades"]), _account_bands(lane, account), marks)
     if len(lane):
         chart = alt.vconcat(chart, alert_lane(lane.drop(columns="ws"), account)).resolve_scale(x="shared")
     st.altair_chart(chart, width="stretch")
-    st.caption("Shaded: 5-minute windows with at least one alert (hover for the accounts). Lane: one row per "
-               "account" + (" — green correct alert, orange false alarm, purple missed episode window."
-                            if show_truth else "."))
+    st.caption("Lane: one row per account, one mark per alerted 5-minute window"
+               + (" (green correct alert, orange false alarm, purple missed episode window)" if show_truth else "")
+               + ". Select an alert or an account to shade that account's windows on the price chart and draw its "
+                 "orders, cancels and trades.")
 
     if selected is not None:
         with st.container(border=True):
@@ -289,8 +301,7 @@ def live_page() -> None:
         if len(a):
             a = a.rename(columns={"accountId": "account"})
             a["window"] = a["windowStart"].map(window_label)
-        st.altair_chart(price_chart(_price_series(t), _bands(a) if len(a) else _bands(pd.DataFrame()), None),
-                        width="stretch")
+        st.altair_chart(price_chart(_price_series(t), NO_BANDS, None), width="stretch")
         st.metric("alerts", len(a))
         if len(a):
             st.dataframe(a.sort_values("windowStart", ascending=False)[["window", "account", "score", "summary"]],
