@@ -9,10 +9,10 @@ import java.util.List;
  * Order book: holds resting LIMIT orders. It does NOT match; it only stores orders and answers queries.
  * Matching decisions live in MatchingEngine.
  *
- * This interface is meant to have two implementations:
+ * Two implementations:
  *   1. TreeMapOrderBook : simple, the correctness reference (A1)
- *   2. ArrayOrderBook   : fast, array-based (part D, optional)
- * Both must pass the same tests.
+ *   2. ArrayOrderBook   : fast, a tick-indexed array per side (part D)
+ * Both pass the same contract tests, and OrderBookDifferentialTest checks that they produce identical events.
  *
  * Ordering rules:
  *   - On the BUY (bid) side the BEST price = the HIGHEST price
