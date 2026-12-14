@@ -1,0 +1,20 @@
+start 2026-12-14 13:44:47
+Apple M3
+Now drawing from 'AC Power'
+java version "21.0.8" 2025-07-15 LTS
+Java(TM) SE Runtime Environment (build 21.0.8+12-LTS-250)
+round 1 treemap 13:44:47
+round 1 array 13:47:33
+round 2 treemap 13:50:18
+round 2 array 13:53:04
+round 3 treemap 13:55:49
+round 3 array 13:58:34
+gc profile 14:01:19
+journal replay 14:02:43
+replay treemap  1544048 commands 2.75 s 562 k/s
+replay array    1544048 commands 2.77 s 556 k/s
+replay treemap  1544048 commands 2.71 s 571 k/s
+replay array    1544048 commands 2.63 s 588 k/s
+replay treemap  1544048 commands 2.86 s 539 k/s
+replay array    1544048 commands 2.59 s 596 k/s
+done 2026-12-14 14:03:07

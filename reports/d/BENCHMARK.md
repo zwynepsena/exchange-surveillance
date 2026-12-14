@@ -1,16 +1,22 @@
 # Part D: order book benchmark
 
-**Result.** `ArrayOrderBook` processes **1.45× (replay) to 1.50× (synthetic)** as many commands per second as `TreeMapOrderBook`. It roughly halves median latency, allocates about half as much per command, and produces exactly the same events. The gain is measured through `MatchingEngine` without Kafka or JSON. Through the real Kafka path, replaying the 1.5M-command journal, the two books cannot be told apart: Kafka and JSON cost 3–5 µs per command (see "What this means for the engine").
+**Result.**
+- **Engine speed:** `ArrayOrderBook` processes **1.41× (replayed days) to 1.51× (deep synthetic book)** as many commands per second as `TreeMapOrderBook`, through `MatchingEngine` without Kafka or JSON.
+- **Latency and allocation:** it halves median latency and allocates about half as much per command.
+- **Same output:** it produces exactly the same events.
+- **Through Kafka:** the gain shrinks to about 4 % (the engine's start-up replay of the 1.5M-command journal). The difference is barely larger than the run-to-run spread, because Kafka reads and JSON decoding take about 95 % of each command's time.
+
+`ORDER_BOOK=array` is the engine's default since 14 Dec 2026; TreeMap stays as the reference in the tests.
 
 ## Setup
 
 | | |
 |---|---|
 | Machine | Apple M3 MacBook (4 performance + 4 efficiency cores), 16 GB, macOS 26.7.3 |
-| Power | **On battery, with macOS Low Power Mode on** (this Mac enables it on battery). All runs below had the same conditions. Absolute numbers are lower than plugged in; the book-to-book ratios are the result. |
+| Power | **On AC power, Low Power Mode off** (the script checks both and refuses to start otherwise). Other apps closed; Kafka containers running for the journal-replay part. |
 | JVM | Oracle Java HotSpot 64-Bit Server VM 21.0.8+12-LTS-250, `-Xms2g -Xmx2g`, default GC (G1) |
 | Harness | JMH 1.37, one thread; per run 2 forks × (5 × 2 s warmup + 5 × 2 s measurement) |
-| Background | Kafka containers idle (about 3 % of a core). VS Code and the window server used more than one core at times: this is a working laptop, not a quiet benchmark host. |
+| Run | 14 Dec 2026, 13:44–14:03, [`scripts/run_bench_d.sh`](../../scripts/run_bench_d.sh); raw results in [`plugged/`](plugged/) |
 
 **What one operation is.** One command (NewOrder or Cancel) through `MatchingEngine` with the book under test. This includes the engine's own work: validation, the duplicate `clientOrderId` set, and the event objects. Kafka, JSON and I/O are not included. Events go to a listener that only counts them.
 
@@ -20,70 +26,63 @@
 
 Each day starts on a fresh engine; at the end, the stream wraps around to day 1.
 
-**Method for the comparison.** A first single run of both books was too noisy: one TreeMap fork collapsed to 0.5–1.8 M/s during background activity. The comparison below is therefore **3 rounds, run alternately** (treemap, array, treemap, array, …). That gives 30 measurement iterations per book and workload, and both books see the same interference. Throughput is reported as the median and interquartile range of those 30 iterations, which is robust to short bursts.
+**Protocol.** 3 rounds with the books alternating (treemap, array, treemap, array, …). That gives 30 measurement iterations per book and workload, and both books see the same machine conditions. Throughput is the median and interquartile range of those 30 iterations. The protocol then runs the GC profiler once for each book, and times the engine's journal replay through Kafka 6 times, books alternating.
 
-**Latency caveat.** `System.nanoTime` on Apple silicon ticks every 41.7 ns, so single-command samples come in steps of about 42 ns (83, 125, 208, 250, … ns). p50 and p90 are therefore coarse. Timing each sample also adds about two timer reads per operation. Compare books with throughput first; percentiles show the shape of the tail.
+**Latency caveat.** `System.nanoTime` on Apple silicon ticks every 41.7 ns, so single-command samples come in steps of about 42 ns (42, 83, 125, 167, … ns). With the array book, the median command is now a single timer step, so p50 and p90 are coarse. Timing each sample also adds about two timer reads per operation. Compare books with throughput first; percentiles show the shape of the tail.
 
 How to run:
 
 ```bash
 cd sim && uv run python ../scripts/export_bench_commands.py      # once: data/bench/replay.txt
-cd .. && mvn -q -Pjmh compile exec:exec@jmh -Dbench.args="EngineBenchmark -rf json -rff reports/d/<name>.json"
-#   one book only: add  -p book=array   (or treemap)
+cd .. && scripts/run_bench_d.sh [out-dir]                         # the whole protocol, ~20 min
+# a single JMH run:  mvn -q -Pjmh compile exec:exec@jmh -Dbench.args="EngineBenchmark -p book=array"
 ```
 
-## 1. Baseline: TreeMapOrderBook (first run)
+## 1. Throughput (commands/s, 30 iterations each)
 
-Raw results: [`baseline-treemap.json`](baseline-treemap.json).
+| workload | TreeMap median (IQR) | Array median (IQR) | Array / TreeMap | time per command |
+|---|---|---|---|---|
+| replay | 11.11 M (11.00–11.20 M) | **15.69 M** (15.59–15.94 M) | **×1.41** | 90 → 64 ns |
+| synthetic | 6.36 M (6.29–6.49 M) | **9.57 M** (9.34–9.81 M) | **×1.51** | 157 → 104 ns |
 
-| workload | throughput (commands/s) | p50 | p90 | p99 | p99.9 | p99.99 |
-|---|---|---|---|---|---|---|
-| replay | 5.99 M ± 0.91 M | 125 ns | 250 ns | 500 ns | 12.3 µs | 524 µs |
-| synthetic | 3.18 M ± 0.69 M | 209 ns | 500 ns | 1.21 µs | 18.4 µs | 402 µs |
+Every one of the 30 array iterations is faster than every one of the 30 TreeMap iterations, in both workloads. The three rounds agree within about 1 % (round medians: TreeMap replay 11.06–11.18 M, array 15.65–15.84 M).
 
-(± is JMH's 99.9 % confidence interval.)
-
-## 2. TreeMap vs Array
-
-Raw results: [`rounds/`](rounds/) (one JSON per round and book), [`gc-profile.json`](gc-profile.json), [`presized-diagnosis.json`](presized-diagnosis.json).
-
-### Throughput (commands/s, 30 iterations each)
-
-| workload | TreeMap median (IQR) | Array median (IQR) | Array / TreeMap |
-|---|---|---|---|
-| replay | 6.37 M (6.04–6.54 M) | **9.23 M** (9.05–9.31 M) | **×1.45** |
-| synthetic | 3.76 M (3.22–3.99 M) | **5.65 M** (5.19–5.89 M) | **×1.50** |
-
-The interquartile ranges do not overlap. Each round on its own gives the same order (array faster in all 6 book–workload–round pairs).
-
-### Latency per command (range over the 3 rounds)
+## 2. Latency per command (range over the 3 rounds)
 
 | workload | book | p50 | p90 | p99 | p99.9 | p99.99 |
 |---|---|---|---|---|---|---|
-| replay | TreeMap | 125–166 ns | 209–333 ns | 375 ns–1.0 µs | 6.5–57 µs | 0.49–0.73 ms |
-| replay | Array | **83 ns** | **208 ns** | **292 ns** | **1.4–1.5 µs** | 0.44–0.47 ms |
-| synthetic | TreeMap | 208–250 ns | 417–584 ns | 750 ns–1.7 µs | 1.5–56 µs | 0.01–0.92 ms |
-| synthetic | Array | **84 ns** | **291 ns** | **625–666 ns** | 2.2–2.8 µs | 0.02–0.13 ms |
+| replay | TreeMap | 83 ns | 125 ns | 250 ns | 3.8–9.0 µs | 296–307 µs |
+| replay | Array | **42 ns** | 125 ns | **167 ns** | **2.2–3.7 µs** | 278–287 µs |
+| synthetic | TreeMap | 125 ns | 250 ns | 458 ns | 0.88–1.0 µs | 7–151 µs |
+| synthetic | Array | **42 ns** | **167 ns** | **375 ns** | 0.79–0.88 µs | 9–13 µs |
 
-TreeMap's upper ends (57 µs and 56 µs at p99.9) come from round 1, which was also its slowest throughput round: background activity hit that round. Without it, TreeMap's p99.9 is 6.5 µs (replay) and 1.5 µs (synthetic).
+- **Median to p99:** the array book is one or two timer steps faster at p50 and p99. At p90 it is faster on synthetic and equal on replay.
+- **p99.9:** both books are in the same range on synthetic. On replay the array book is lower, but both vary by 2× between rounds.
+- **p99.99:** about 0.3 ms on replay for both books. This is not book work: it is GC, safepoints and the OS. It is also not the engine restart at the end of each day, which happens only once every ~48,000 commands.
 
-**The synthetic p99.9 is not a book difference.** In the rounds, Array's synthetic p99.9 (2.2–2.8 µs) was above TreeMap's (1.5 µs).
-- **Window growth is not the cause.** A diagnosis run with the window pre-sized to 16,384 slots (`-p book=array-presized`, so no growth at all) gave the same p99.9 of 2.5 µs.
-- **TreeMap varies just as much.** In that same run TreeMap's p99.9 was 3.2 µs.
-- **Both books' tails are mostly GC.** Both spend about 8–10 % of the synthetic run in GC: young collections copy the ~40,000 live resting orders.
+## 3. Allocation (JMH `-prof gc`, one fork)
 
-The p99.99 values (about 0.5 ms on replay, for both books) are also not book work. They are GC pauses, safepoints and the OS.
-
-### Allocation (JMH `-prof gc`, one fork)
-
-| workload | TreeMap | Array |
-|---|---|---|
-| replay | 196 B / command | **104 B / command** |
-| synthetic | 168 B / command | **103 B / command** |
+| workload | TreeMap | Array | GC time over 10 s (TreeMap / Array) |
+|---|---|---|---|
+| replay | 196 B / command | **104 B / command** | 27 / 22 ms |
+| synthetic | 168 B / command | **103 B / command** | 819 / 1,143 ms |
 
 The remaining ~100 B per command belong to the engine, not the book: the command object, the event records, and the `(account, clientOrderId)` key plus its HashSet entry.
 
-## 3. Where the speedup comes from
+On synthetic, the array book spends *more* time in GC over the same 10 s. It allocates less per command but processes 50 % more commands, and each young collection copies the same ~40,000 live resting orders. So GC time grows with the number of collections, not with bytes per command.
+
+## 4. Through Kafka: the engine's journal replay
+
+At start-up the engine replays its whole Kafka journal: 1,544,048 commands are read from Kafka, JSON-decoded and matched. Their events are not published again. The protocol timed this 6 times, alternating books:
+
+| book | runs | commands/s | time per command |
+|---|---|---|---|
+| TreeMap | 562 k, 571 k, 539 k | 557 k on average | 1.80 µs |
+| Array | 556 k, 588 k, 596 k | 580 k on average | 1.72 µs |
+
+The array book is about 4 % faster here. The two ranges almost meet (TreeMap's best run, 571 k, against the array book's slowest, 556 k), so this is a small effect, not a ×1.4. The book is 0.06–0.10 µs of each command's 1.7–1.8 µs; the rest is Kafka and JSON.
+
+## 5. Where the speedup comes from
 
 The matching loop asks the book three things on every iteration: `isEmpty(opposite)`, `bestPrice(opposite)` and `peekBest(opposite)`. Cancels look an order up by id and take it out of the middle of its level. The two books do these very differently:
 
@@ -92,30 +91,35 @@ The matching loop asks the book three things on every iteration: `isEmpty(opposi
 | best price / best order | `firstKey()` / `firstEntry()`: walk down the left spine of a red-black tree, with a comparator call per node (a reversed comparator for bids) | read one index (`best`) and one array slot |
 | price → level on add | tree search over boxed `Long` keys; a new level allocates a `TreeMap.Entry` and an `ArrayDeque` | `price − base` is the array index; emptied levels stay in place and are reused |
 | find order by id | `HashMap<Long, Order>`: boxes the id, chases a node | open-addressing `long[]` / `Node[]` table: no boxing, usually one probe |
-| cancel from the middle of a level | `ArrayDeque.remove(order)`: a **linear scan** of the level | unlink from a doubly linked list: O(1) |
+| cancel from the middle of a level | `ArrayDeque.remove(order)`: a **linear scan** of the level | unlink from a doubly linked list of nodes: O(1) |
 | next level after the best one empties | tree successor | bitset scan, 64 slots per step (`Long.numberOfTrailingZeros`) |
 | allocation per resting order | `HashMap.Node` + boxed `Long` (+ per-level entry and deque) | none once warmed up (list nodes are recycled) |
 
-**Why the gain is ×1.5 and not ×5.** The book is only part of each command's cost. The engine allocates a command, 2–4 event records and a duplicate-id key for every command whatever the book, and that work is identical in both runs. On **replay** the TreeMap is also already cheap: at most about 10 levels per side means a tree depth of 3–4, and levels are short, so `ArrayDeque.remove` scans little. The gain there comes mostly from fewer pointer chases, no boxing, and roughly half the allocation (196 → 104 B). On **synthetic** the book is deep (about 1,400 levels per side, tree depth about 11), so every best-price lookup and every add costs TreeMap more, and the gap widens slightly.
+The level lists are made of separate node objects, not links stored inside `Order`. The model class carries no book-specific fields, at the cost of one pointer hop per order.
+
+**Why the gain is ×1.4–1.5 and not ×5.** The book is only part of each command's cost. The engine allocates a command, 2–4 event records and a duplicate-id key for every command whatever the book, and that work is identical in both runs. On **replay** the TreeMap is also already cheap: at most about 10 levels per side means a tree depth of 3–4, and levels are short, so `ArrayDeque.remove` scans little. The gain there comes mostly from fewer pointer chases, no boxing, and roughly half the allocation. On **synthetic** the book is deep (about 1,400 levels per side, tree depth about 11), so every best-price lookup and every add costs TreeMap more, and the gap widens.
 
 **What it costs.**
 - **Memory.** Each side keeps a `Level[]` window (1,024 slots to start: about 4 KB of references plus a 128-byte bitset). It grows when prices spread out: 9,000–14,000 slots on synthetic, at most 2^20 slots (about 4 MB) per side per symbol.
-- **Rare growth copies.** Growing copies the non-empty levels into the new window.
+- **Rare growth copies.** Growing copies the non-empty levels into the new window. A diagnosis run with a pre-sized window (`-p book=array-presized`) showed no tail difference, so growth does not show up in the percentiles.
 - **Code.** The class is about 300 lines more than TreeMap's, mostly the growth, re-centring and overflow paths for prices outside the window. Those paths are covered by contract tests run with a 4-slot window and by the differential test.
 
-## 4. What this means for the engine
+## 6. Correctness and the decision
 
-- **No behaviour change.** Both books produce identical event streams: `OrderBookDifferentialTest` covers 5 seeds × 30,000 commands, and both books reproduce the replayed days' event and trade counts. With `ORDER_BOOK=array`, `EngineApp` replayed the whole journal and passed the Python Kafka tests, which compare live engine output with the reference engine. Switching books cannot change the dataset.
-- **The book is not the bottleneck in the Kafka path (measured).** I timed the engine's full journal replay at start-up: 1,537,821 commands read from Kafka, JSON-decoded and matched (events are not published during replay). Four runs, alternating books:
+- **Same events.** `OrderBookDifferentialTest` covers 5 seeds × 30,000 commands, including near, far and extreme prices. Both books also reproduce the replayed days' event and trade counts.
+- **Real Kafka.** With the array book, `EngineApp` replayed the whole journal and passed the Python Kafka tests, which compare live engine output with the reference engine. The crash-recovery integration test checks the array default against a TreeMap reference.
+- **Decision (14 Dec 2026).** `ORDER_BOOK=array` is the default. TreeMap stays as the reference in the contract, differential and crash-recovery tests.
+- **What would make the system faster now:** the message format and batching (a binary encoding, larger fetch and produce batches), not the book. That is future work.
 
-  | run | book | time | commands/s |
-  |---|---|---|---|
-  | 1 | treemap | 6.34 s | 242 k |
-  | 2 | array | 8.25 s | 186 k |
-  | 3 | treemap | 5.68 s | 271 k |
-  | 4 | array | 5.01 s | 307 k |
+## Appendix: earlier run on battery with Low Power Mode
 
-  That is 3–5 µs per command, against 0.11–0.18 µs for the engine itself with the array book (0.16–0.27 µs with TreeMap), and the run-to-run spread is bigger than any book difference. Today, in `EngineApp`, a switch would not make the system measurably faster: Kafka reads and JSON decoding dominate.
-- **Decision (14 Dec 2026):** `ORDER_BOOK=array` is the default. TreeMap stays as the reference in the contract, differential and crash-recovery tests.
-- **Where it would matter.** At higher volumes (deeper books, more symbols per process) or with a faster transport, the array book's lower allocation and flatter tail would count for more.
-- **Numbers are from battery with Low Power Mode.** A plugged-in rerun would raise both books' absolute numbers. The comparison was interleaved under identical conditions, so I expect the ratios to hold, but they have not been re-measured plugged in.
+The first measurements (raw results in [`battery-lpm/`](battery-lpm/)) ran on battery with macOS Low Power Mode on. I only noticed after the runs. Background apps were also active, so one TreeMap fork collapsed to 0.5–1.8 M/s and a single comparison run was too noisy. Those runs used the same interleaved protocol. Compared with the plugged-in run:
+
+| | battery + Low Power Mode | plugged in |
+|---|---|---|
+| replay, TreeMap → Array | 6.37 M → 9.23 M (×1.45) | 11.11 M → 15.69 M (×1.41) |
+| synthetic, TreeMap → Array | 3.76 M → 5.65 M (×1.50) | 6.36 M → 9.57 M (×1.51) |
+| journal replay through Kafka | 186–307 k/s, no consistent difference | 539–596 k/s, array about 4 % faster |
+| spread (IQR around the median) | up to −14 % / +6 % | ±1–3 % |
+
+The ratios held; the absolute numbers rose by 1.7–1.8×. The battery run also suggested a worse array p99.9 on synthetic, but the pre-sized-window diagnosis showed TreeMap's tail just as high, and the plugged-in run puts both at 0.8–1.0 µs.

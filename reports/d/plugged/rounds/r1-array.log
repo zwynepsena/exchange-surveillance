@@ -1,0 +1,453 @@
+# JMH version: 1.37
+# VM version: JDK 21.0.8, Java HotSpot(TM) 64-Bit Server VM, 21.0.8+12-LTS-250
+# VM invoker: /Library/Java/JavaVirtualMachines/jdk-21.jdk/Contents/Home/bin/java
+# VM options: -Dbench.args=EngineBenchmark -p book=array -rf json -rff reports/d/plugged/rounds/r1-array.json -Xms2g -Xmx2g
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 5 iterations, 2 s each
+# Measurement: 5 iterations, 2 s each
+# Timeout: 10 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Throughput, ops/time
+# Benchmark: com.exchange.engine.bench.EngineBenchmark.throughput
+# Parameters: (book = array, workload = replay)
+
+# Run progress: 0,00% complete, ETA 00:02:40
+# Fork: 1 of 2
+# Warmup Iteration   1: 14854991,932 ops/s
+# Warmup Iteration   2: 15725846,382 ops/s
+# Warmup Iteration   3: 15826553,772 ops/s
+# Warmup Iteration   4: 15647564,801 ops/s
+# Warmup Iteration   5: 15915848,740 ops/s
+Iteration   1: 15841790,686 ops/s
+Iteration   2: 15576255,074 ops/s
+Iteration   3: 15908652,226 ops/s
+Iteration   4: 15657985,790 ops/s
+Iteration   5: 15651832,220 ops/s
+
+# Run progress: 12,50% complete, ETA 00:02:22
+# Fork: 2 of 2
+# Warmup Iteration   1: 15345793,245 ops/s
+# Warmup Iteration   2: 15444872,969 ops/s
+# Warmup Iteration   3: 15628975,128 ops/s
+# Warmup Iteration   4: 15613150,689 ops/s
+# Warmup Iteration   5: 15276187,272 ops/s
+Iteration   1: 15701497,734 ops/s
+Iteration   2: 15638937,853 ops/s
+Iteration   3: 15358061,183 ops/s
+Iteration   4: 15578716,545 ops/s
+Iteration   5: 15684113,153 ops/s
+
+
+Result "com.exchange.engine.bench.EngineBenchmark.throughput":
+  15659784,246 ±(99.9%) 226767,660 ops/s [Average]
+  (min, avg, max) = (15358061,183, 15659784,246, 15908652,226), stdev = 149992,766
+  CI (99.9%): [15433016,587, 15886551,906] (assumes normal distribution)
+
+
+# JMH version: 1.37
+# VM version: JDK 21.0.8, Java HotSpot(TM) 64-Bit Server VM, 21.0.8+12-LTS-250
+# VM invoker: /Library/Java/JavaVirtualMachines/jdk-21.jdk/Contents/Home/bin/java
+# VM options: -Dbench.args=EngineBenchmark -p book=array -rf json -rff reports/d/plugged/rounds/r1-array.json -Xms2g -Xmx2g
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 5 iterations, 2 s each
+# Measurement: 5 iterations, 2 s each
+# Timeout: 10 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Throughput, ops/time
+# Benchmark: com.exchange.engine.bench.EngineBenchmark.throughput
+# Parameters: (book = array, workload = synthetic)
+
+# Run progress: 25,00% complete, ETA 00:02:02
+# Fork: 1 of 2
+# Warmup Iteration   1: 9217739,178 ops/s
+# Warmup Iteration   2: 9518089,501 ops/s
+# Warmup Iteration   3: 9635055,758 ops/s
+# Warmup Iteration   4: 9611721,391 ops/s
+# Warmup Iteration   5: 9410391,947 ops/s
+Iteration   1: 9824972,337 ops/s
+Iteration   2: 9189396,590 ops/s
+Iteration   3: 9701946,079 ops/s
+Iteration   4: 10191665,783 ops/s
+Iteration   5: 9161458,345 ops/s
+
+# Run progress: 37,50% complete, ETA 00:01:42
+# Fork: 2 of 2
+# Warmup Iteration   1: 9370342,916 ops/s
+# Warmup Iteration   2: 9959912,973 ops/s
+# Warmup Iteration   3: 9597182,030 ops/s
+# Warmup Iteration   4: 9545528,198 ops/s
+# Warmup Iteration   5: 9796333,563 ops/s
+Iteration   1: 9318715,929 ops/s
+Iteration   2: 9978207,814 ops/s
+Iteration   3: 9462087,668 ops/s
+Iteration   4: 9111906,905 ops/s
+Iteration   5: 9755190,112 ops/s
+
+
+Result "com.exchange.engine.bench.EngineBenchmark.throughput":
+  9569554,756 ±(99.9%) 567079,585 ops/s [Average]
+  (min, avg, max) = (9111906,905, 9569554,756, 10191665,783), stdev = 375088,034
+  CI (99.9%): [9002475,171, 10136634,341] (assumes normal distribution)
+
+
+# JMH version: 1.37
+# VM version: JDK 21.0.8, Java HotSpot(TM) 64-Bit Server VM, 21.0.8+12-LTS-250
+# VM invoker: /Library/Java/JavaVirtualMachines/jdk-21.jdk/Contents/Home/bin/java
+# VM options: -Dbench.args=EngineBenchmark -p book=array -rf json -rff reports/d/plugged/rounds/r1-array.json -Xms2g -Xmx2g
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 5 iterations, 2 s each
+# Measurement: 5 iterations, 2 s each
+# Timeout: 10 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Sampling time
+# Benchmark: com.exchange.engine.bench.EngineBenchmark.latency
+# Parameters: (book = array, workload = replay)
+
+# Run progress: 50,00% complete, ETA 00:01:21
+# Fork: 1 of 2
+# Warmup Iteration   1: 173,483 ±(99.9%) 70,289 ns/op
+# Warmup Iteration   2: 124,370 ±(99.9%) 52,863 ns/op
+# Warmup Iteration   3: 118,736 ±(99.9%) 49,451 ns/op
+# Warmup Iteration   4: 130,005 ±(99.9%) 46,277 ns/op
+# Warmup Iteration   5: 162,339 ±(99.9%) 60,083 ns/op
+Iteration   1: 110,625 ±(99.9%) 44,932 ns/op
+                 p0.00:   ≈ 0 ns/op
+                 p0.50:   42,000 ns/op
+                 p0.90:   125,000 ns/op
+                 p0.95:   125,000 ns/op
+                 p0.99:   167,000 ns/op
+                 p0.999:  1069,290 ns/op
+                 p0.9999: 274301,440 ns/op
+                 p1.00:   345088,000 ns/op
+
+Iteration   2: 117,841 ±(99.9%) 49,569 ns/op
+                 p0.00:   ≈ 0 ns/op
+                 p0.50:   42,000 ns/op
+                 p0.90:   125,000 ns/op
+                 p0.95:   125,000 ns/op
+                 p0.99:   167,000 ns/op
+                 p0.999:  1098,360 ns/op
+                 p0.9999: 279956,378 ns/op
+                 p1.00:   309760,000 ns/op
+
+Iteration   3: 134,469 ±(99.9%) 49,950 ns/op
+                 p0.00:   ≈ 0 ns/op
+                 p0.50:   42,000 ns/op
+                 p0.90:   125,000 ns/op
+                 p0.95:   125,000 ns/op
+                 p0.99:   167,000 ns/op
+                 p0.999:  3890,788 ns/op
+                 p0.9999: 260972,493 ns/op
+                 p1.00:   333312,000 ns/op
+
+Iteration   4: 127,085 ±(99.9%) 46,113 ns/op
+                 p0.00:   ≈ 0 ns/op
+                 p0.50:   42,000 ns/op
+                 p0.90:   125,000 ns/op
+                 p0.95:   125,000 ns/op
+                 p0.99:   167,000 ns/op
+                 p0.999:  4039,360 ns/op
+                 p0.9999: 171227,546 ns/op
+                 p1.00:   312320,000 ns/op
+
+Iteration   5: 149,602 ±(99.9%) 56,053 ns/op
+                 p0.00:   ≈ 0 ns/op
+                 p0.50:   42,000 ns/op
+                 p0.90:   125,000 ns/op
+                 p0.95:   125,000 ns/op
+                 p0.99:   208,000 ns/op
+                 p0.999:  4128,048 ns/op
+                 p0.9999: 278122,445 ns/op
+                 p1.00:   346112,000 ns/op
+
+
+# Run progress: 62,50% complete, ETA 00:01:01
+# Fork: 2 of 2
+# Warmup Iteration   1: 151,087 ±(99.9%) 57,654 ns/op
+# Warmup Iteration   2: 137,689 ±(99.9%) 50,604 ns/op
+# Warmup Iteration   3: 132,256 ±(99.9%) 56,279 ns/op
+# Warmup Iteration   4: 123,044 ±(99.9%) 49,657 ns/op
+# Warmup Iteration   5: 156,614 ±(99.9%) 59,711 ns/op
+Iteration   1: 147,258 ±(99.9%) 61,397 ns/op
+                 p0.00:   ≈ 0 ns/op
+                 p0.50:   42,000 ns/op
+                 p0.90:   125,000 ns/op
+                 p0.95:   125,000 ns/op
+                 p0.99:   167,000 ns/op
+                 p0.999:  1861,444 ns/op
+                 p0.9999: 286597,786 ns/op
+                 p1.00:   311808,000 ns/op
+
+Iteration   2: 137,455 ±(99.9%) 59,998 ns/op
+                 p0.00:   ≈ 0 ns/op
+                 p0.50:   42,000 ns/op
+                 p0.90:   125,000 ns/op
+                 p0.95:   125,000 ns/op
+                 p0.99:   167,000 ns/op
+                 p0.999:  1472,322 ns/op
+                 p0.9999: 291908,659 ns/op
+                 p1.00:   571392,000 ns/op
+
+Iteration   3: 154,203 ±(99.9%) 54,932 ns/op
+                 p0.00:   ≈ 0 ns/op
+                 p0.50:   42,000 ns/op
+                 p0.90:   125,000 ns/op
+                 p0.95:   125,000 ns/op
+                 p0.99:   167,000 ns/op
+                 p0.999:  7875,760 ns/op
+                 p0.9999: 272088,166 ns/op
+                 p1.00:   308736,000 ns/op
+
+Iteration   4: 128,659 ±(99.9%) 52,792 ns/op
+                 p0.00:   ≈ 0 ns/op
+                 p0.50:   42,000 ns/op
+                 p0.90:   125,000 ns/op
+                 p0.95:   125,000 ns/op
+                 p0.99:   208,000 ns/op
+                 p0.999:  1087,964 ns/op
+                 p0.9999: 283684,352 ns/op
+                 p1.00:   316416,000 ns/op
+
+Iteration   5: 149,092 ±(99.9%) 63,416 ns/op
+                 p0.00:   ≈ 0 ns/op
+                 p0.50:   42,000 ns/op
+                 p0.90:   125,000 ns/op
+                 p0.95:   125,000 ns/op
+                 p0.99:   167,000 ns/op
+                 p0.999:  1994,078 ns/op
+                 p0.9999: 295395,789 ns/op
+                 p1.00:   319488,000 ns/op
+
+
+
+Result "com.exchange.engine.bench.EngineBenchmark.latency":
+  N = 594301
+  mean =    135,549 ±(99.9%) 17,124 ns/op
+
+  Histogram, ns/op:
+    [     0,000,  50000,000) = 594063 
+    [ 50000,000, 100000,000) = 82 
+    [100000,000, 150000,000) = 27 
+    [150000,000, 200000,000) = 49 
+    [200000,000, 250000,000) = 0 
+    [250000,000, 300000,000) = 54 
+    [300000,000, 350000,000) = 25 
+    [350000,000, 400000,000) = 0 
+    [400000,000, 450000,000) = 0 
+    [450000,000, 500000,000) = 0 
+    [500000,000, 550000,000) = 0 
+
+  Percentiles, ns/op:
+      p(0,0000) =        ≈ 0 ns/op
+     p(50,0000) =     42,000 ns/op
+     p(90,0000) =    125,000 ns/op
+     p(95,0000) =    125,000 ns/op
+     p(99,0000) =    167,000 ns/op
+     p(99,9000) =   2248,000 ns/op
+     p(99,9900) = 279552,000 ns/op
+     p(99,9990) = 319604,695 ns/op
+     p(99,9999) = 571392,000 ns/op
+    p(100,0000) = 571392,000 ns/op
+
+
+# JMH version: 1.37
+# VM version: JDK 21.0.8, Java HotSpot(TM) 64-Bit Server VM, 21.0.8+12-LTS-250
+# VM invoker: /Library/Java/JavaVirtualMachines/jdk-21.jdk/Contents/Home/bin/java
+# VM options: -Dbench.args=EngineBenchmark -p book=array -rf json -rff reports/d/plugged/rounds/r1-array.json -Xms2g -Xmx2g
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 5 iterations, 2 s each
+# Measurement: 5 iterations, 2 s each
+# Timeout: 10 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Sampling time
+# Benchmark: com.exchange.engine.bench.EngineBenchmark.latency
+# Parameters: (book = array, workload = synthetic)
+
+# Run progress: 75,00% complete, ETA 00:00:40
+# Fork: 1 of 2
+# Warmup Iteration   1: 159,255 ±(99.9%) 181,941 ns/op
+# Warmup Iteration   2: 87,640 ±(99.9%) 1,929 ns/op
+# Warmup Iteration   3: 891,000 ±(99.9%) 844,196 ns/op
+# Warmup Iteration   4: 91,582 ±(99.9%) 14,233 ns/op
+# Warmup Iteration   5: 212,909 ±(99.9%) 354,158 ns/op
+Iteration   1: 85,191 ±(99.9%) 1,258 ns/op
+                 p0.00:   ≈ 0 ns/op
+                 p0.50:   42,000 ns/op
+                 p0.90:   167,000 ns/op
+                 p0.95:   250,000 ns/op
+                 p0.99:   375,000 ns/op
+                 p0.999:  625,000 ns/op
+                 p0.9999: 2848,238 ns/op
+                 p1.00:   10528,000 ns/op
+
+Iteration   2: 84,285 ±(99.9%) 1,326 ns/op
+                 p0.00:   ≈ 0 ns/op
+                 p0.50:   42,000 ns/op
+                 p0.90:   167,000 ns/op
+                 p0.95:   209,000 ns/op
+                 p0.99:   375,000 ns/op
+                 p0.999:  667,000 ns/op
+                 p0.9999: 4340,700 ns/op
+                 p1.00:   10240,000 ns/op
+
+Iteration   3: 2303,586 ±(99.9%) 6462,606 ns/op
+                 p0.00:   ≈ 0 ns/op
+                 p0.50:   83,000 ns/op
+                 p0.90:   167,000 ns/op
+                 p0.95:   250,000 ns/op
+                 p0.99:   417,000 ns/op
+                 p0.999:  3124,000 ns/op
+                 p0.9999: 12159,808 ns/op
+                 p1.00:   131989504,000 ns/op
+
+Iteration   4: 174,926 ±(99.9%) 184,146 ns/op
+                 p0.00:   ≈ 0 ns/op
+                 p0.50:   42,000 ns/op
+                 p0.90:   167,000 ns/op
+                 p0.95:   250,000 ns/op
+                 p0.99:   375,000 ns/op
+                 p0.999:  709,000 ns/op
+                 p0.9999: 26371,747 ns/op
+                 p1.00:   2932736,000 ns/op
+
+Iteration   5: 1080,789 ±(99.9%) 1255,027 ns/op
+                 p0.00:   ≈ 0 ns/op
+                 p0.50:   42,000 ns/op
+                 p0.90:   167,000 ns/op
+                 p0.95:   250,000 ns/op
+                 p0.99:   375,000 ns/op
+                 p0.999:  1000,000 ns/op
+                 p0.9999: 6222839,808 ns/op
+                 p1.00:   20807680,000 ns/op
+
+
+# Run progress: 87,50% complete, ETA 00:00:20
+# Fork: 2 of 2
+# Warmup Iteration   1: 354,538 ±(99.9%) 718,194 ns/op
+# Warmup Iteration   2: 833,746 ±(99.9%) 2335,098 ns/op
+# Warmup Iteration   3: 96,265 ±(99.9%) 16,321 ns/op
+# Warmup Iteration   4: 129,929 ±(99.9%) 125,768 ns/op
+# Warmup Iteration   5: 96,449 ±(99.9%) 15,001 ns/op
+Iteration   1: 100,288 ±(99.9%) 14,665 ns/op
+                 p0.00:   ≈ 0 ns/op
+                 p0.50:   83,000 ns/op
+                 p0.90:   208,000 ns/op
+                 p0.95:   250,000 ns/op
+                 p0.99:   417,000 ns/op
+                 p0.999:  708,000 ns/op
+                 p0.9999: 4760,189 ns/op
+                 p1.00:   320000,000 ns/op
+
+Iteration   2: 177,418 ±(99.9%) 178,279 ns/op
+                 p0.00:   ≈ 0 ns/op
+                 p0.50:   83,000 ns/op
+                 p0.90:   167,000 ns/op
+                 p0.95:   250,000 ns/op
+                 p0.99:   375,000 ns/op
+                 p0.999:  709,000 ns/op
+                 p0.9999: 40579,533 ns/op
+                 p1.00:   2912256,000 ns/op
+
+Iteration   3: 90,919 ±(99.9%) 2,481 ns/op
+                 p0.00:   ≈ 0 ns/op
+                 p0.50:   42,000 ns/op
+                 p0.90:   167,000 ns/op
+                 p0.95:   250,000 ns/op
+                 p0.99:   375,000 ns/op
+                 p0.999:  1121,816 ns/op
+                 p0.9999: 4895,584 ns/op
+                 p1.00:   43584,000 ns/op
+
+Iteration   4: 119,763 ±(99.9%) 67,715 ns/op
+                 p0.00:   ≈ 0 ns/op
+                 p0.50:   83,000 ns/op
+                 p0.90:   208,000 ns/op
+                 p0.95:   250,000 ns/op
+                 p0.99:   417,000 ns/op
+                 p0.999:  750,000 ns/op
+                 p0.9999: 34179,744 ns/op
+                 p1.00:   1474560,000 ns/op
+
+Iteration   5: 181,747 ±(99.9%) 287,128 ns/op
+                 p0.00:   ≈ 0 ns/op
+                 p0.50:   42,000 ns/op
+                 p0.90:   167,000 ns/op
+                 p0.95:   250,000 ns/op
+                 p0.99:   375,000 ns/op
+                 p0.999:  750,000 ns/op
+                 p0.9999: 10192,653 ns/op
+                 p1.00:   6242304,000 ns/op
+
+
+
+Result "com.exchange.engine.bench.EngineBenchmark.latency":
+  N = 726960
+  mean =    422,508 ±(99.9%) 613,591 ns/op
+
+  Histogram, ns/op:
+    [        0,000,  12500000,000) = 726958 
+    [ 12500000,000,  25000000,000) = 1 
+    [ 25000000,000,  37500000,000) = 0 
+    [ 37500000,000,  50000000,000) = 0 
+    [ 50000000,000,  62500000,000) = 0 
+    [ 62500000,000,  75000000,000) = 0 
+    [ 75000000,000,  87500000,000) = 0 
+    [ 87500000,000, 100000000,000) = 0 
+    [100000000,000, 112500000,000) = 0 
+    [112500000,000, 125000000,000) = 0 
+    [125000000,000, 137500000,000) = 1 
+    [137500000,000, 150000000,000) = 0 
+    [150000000,000, 162500000,000) = 0 
+    [162500000,000, 175000000,000) = 0 
+    [175000000,000, 187500000,000) = 0 
+
+  Percentiles, ns/op:
+      p(0,0000) =        ≈ 0 ns/op
+     p(50,0000) =     42,000 ns/op
+     p(90,0000) =    167,000 ns/op
+     p(95,0000) =    250,000 ns/op
+     p(99,0000) =    375,000 ns/op
+     p(99,9000) =    792,000 ns/op
+     p(99,9900) =   9389,174 ns/op
+     p(99,9990) = 6318521,549 ns/op
+     p(99,9999) = 131989504,000 ns/op
+    p(100,0000) = 131989504,000 ns/op
+
+
+# Run complete. Total time: 00:02:43
+
+REMEMBER: The numbers below are just data. To gain reusable insights, you need to follow up on
+why the numbers are the way they are. Use profilers (see -prof, -lprof), design factorial
+experiments, perform baseline and negative tests that provide experimental control, make sure
+the benchmarking environment is safe on JVM/OS/HW level, ask for reviews from the domain experts.
+Do not assume the numbers tell you what you want them to tell.
+
+NOTE: Current JVM experimentally supports Compiler Blackholes, and they are in use. Please exercise
+extra caution when trusting the results, look into the generated code to check the benchmark still
+works, and factor in a small probability of new VM bugs. Additionally, while comparisons between
+different JVMs are already problematic, the performance difference caused by different Blackhole
+modes can be very significant. Please make sure you use the consistent Blackhole mode for comparisons.
+
+Benchmark                        (book)  (workload)    Mode     Cnt          Score        Error  Units
+EngineBenchmark.throughput        array      replay   thrpt      10   15659784,246 ± 226767,660  ops/s
+EngineBenchmark.throughput        array   synthetic   thrpt      10    9569554,756 ± 567079,585  ops/s
+EngineBenchmark.latency           array      replay  sample  594301        135,549 ±     17,124  ns/op
+EngineBenchmark.latency:p0.00     array      replay  sample                    ≈ 0               ns/op
+EngineBenchmark.latency:p0.50     array      replay  sample                 42,000               ns/op
+EngineBenchmark.latency:p0.90     array      replay  sample                125,000               ns/op
+EngineBenchmark.latency:p0.95     array      replay  sample                125,000               ns/op
+EngineBenchmark.latency:p0.99     array      replay  sample                167,000               ns/op
+EngineBenchmark.latency:p0.999    array      replay  sample               2248,000               ns/op
+EngineBenchmark.latency:p0.9999   array      replay  sample             279552,000               ns/op
+EngineBenchmark.latency:p1.00     array      replay  sample             571392,000               ns/op
+EngineBenchmark.latency           array   synthetic  sample  726960        422,508 ±    613,591  ns/op
+EngineBenchmark.latency:p0.00     array   synthetic  sample                    ≈ 0               ns/op
+EngineBenchmark.latency:p0.50     array   synthetic  sample                 42,000               ns/op
+EngineBenchmark.latency:p0.90     array   synthetic  sample                167,000               ns/op
+EngineBenchmark.latency:p0.95     array   synthetic  sample                250,000               ns/op
+EngineBenchmark.latency:p0.99     array   synthetic  sample                375,000               ns/op
+EngineBenchmark.latency:p0.999    array   synthetic  sample                792,000               ns/op
+EngineBenchmark.latency:p0.9999   array   synthetic  sample               9389,174               ns/op
+EngineBenchmark.latency:p1.00     array   synthetic  sample          131989504,000               ns/op
+
+Benchmark result is saved to reports/d/plugged/rounds/r1-array.json

@@ -1,0 +1,5 @@
+14:02:53.220 [main] INFO KafkaCommandConsumer - Replay starting: 1544048 commands will be reprocessed from the start without publishing their events ({orders-0=1544048})
+14:02:53.221 [main] INFO EngineApp - Engine running: kafka=localhost:9092, orders → engine-events, book=treemap
+14:02:55.925 [main] INFO KafkaCommandConsumer - Replay finished (orders-0): books rebuilt, publishing resumes
+14:02:55.985 [Thread-0] INFO EngineApp - Shutting down...
+14:02:56.445 [main] INFO EngineApp - Stopped. Replayed: 1544048, skipped messages: 0

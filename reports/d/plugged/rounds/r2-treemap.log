@@ -1,0 +1,451 @@
+# JMH version: 1.37
+# VM version: JDK 21.0.8, Java HotSpot(TM) 64-Bit Server VM, 21.0.8+12-LTS-250
+# VM invoker: /Library/Java/JavaVirtualMachines/jdk-21.jdk/Contents/Home/bin/java
+# VM options: -Dbench.args=EngineBenchmark -p book=treemap -rf json -rff reports/d/plugged/rounds/r2-treemap.json -Xms2g -Xmx2g
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 5 iterations, 2 s each
+# Measurement: 5 iterations, 2 s each
+# Timeout: 10 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Throughput, ops/time
+# Benchmark: com.exchange.engine.bench.EngineBenchmark.throughput
+# Parameters: (book = treemap, workload = replay)
+
+# Run progress: 0,00% complete, ETA 00:02:40
+# Fork: 1 of 2
+# Warmup Iteration   1: 10069958,837 ops/s
+# Warmup Iteration   2: 11158865,301 ops/s
+# Warmup Iteration   3: 11262176,709 ops/s
+# Warmup Iteration   4: 11006050,466 ops/s
+# Warmup Iteration   5: 11251809,833 ops/s
+Iteration   1: 11212424,538 ops/s
+Iteration   2: 11016314,796 ops/s
+Iteration   3: 11255678,481 ops/s
+Iteration   4: 11173871,645 ops/s
+Iteration   5: 11083968,776 ops/s
+
+# Run progress: 12,50% complete, ETA 00:02:22
+# Fork: 2 of 2
+# Warmup Iteration   1: 10452929,171 ops/s
+# Warmup Iteration   2: 11112059,306 ops/s
+# Warmup Iteration   3: 10962636,500 ops/s
+# Warmup Iteration   4: 11158091,997 ops/s
+# Warmup Iteration   5: 11169590,351 ops/s
+Iteration   1: 10949286,575 ops/s
+Iteration   2: 11188870,601 ops/s
+Iteration   3: 11184417,758 ops/s
+Iteration   4: 10968581,229 ops/s
+Iteration   5: 11184410,736 ops/s
+
+
+Result "com.exchange.engine.bench.EngineBenchmark.throughput":
+  11121782,514 ±(99.9%) 164833,639 ops/s [Average]
+  (min, avg, max) = (10949286,575, 11121782,514, 11255678,481), stdev = 109027,247
+  CI (99.9%): [10956948,874, 11286616,153] (assumes normal distribution)
+
+
+# JMH version: 1.37
+# VM version: JDK 21.0.8, Java HotSpot(TM) 64-Bit Server VM, 21.0.8+12-LTS-250
+# VM invoker: /Library/Java/JavaVirtualMachines/jdk-21.jdk/Contents/Home/bin/java
+# VM options: -Dbench.args=EngineBenchmark -p book=treemap -rf json -rff reports/d/plugged/rounds/r2-treemap.json -Xms2g -Xmx2g
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 5 iterations, 2 s each
+# Measurement: 5 iterations, 2 s each
+# Timeout: 10 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Throughput, ops/time
+# Benchmark: com.exchange.engine.bench.EngineBenchmark.throughput
+# Parameters: (book = treemap, workload = synthetic)
+
+# Run progress: 25,00% complete, ETA 00:02:02
+# Fork: 1 of 2
+# Warmup Iteration   1: 6267451,893 ops/s
+# Warmup Iteration   2: 6173251,766 ops/s
+# Warmup Iteration   3: 6386673,494 ops/s
+# Warmup Iteration   4: 6411119,111 ops/s
+# Warmup Iteration   5: 6247756,581 ops/s
+Iteration   1: 6458878,621 ops/s
+Iteration   2: 6338587,788 ops/s
+Iteration   3: 6250131,449 ops/s
+Iteration   4: 6329792,299 ops/s
+Iteration   5: 6355886,332 ops/s
+
+# Run progress: 37,50% complete, ETA 00:01:42
+# Fork: 2 of 2
+# Warmup Iteration   1: 6325791,378 ops/s
+# Warmup Iteration   2: 6322923,326 ops/s
+# Warmup Iteration   3: 6090774,059 ops/s
+# Warmup Iteration   4: 6600800,761 ops/s
+# Warmup Iteration   5: 6217447,217 ops/s
+Iteration   1: 6270914,580 ops/s
+Iteration   2: 6529196,012 ops/s
+Iteration   3: 6306212,224 ops/s
+Iteration   4: 6338575,662 ops/s
+Iteration   5: 6537427,249 ops/s
+
+
+Result "com.exchange.engine.bench.EngineBenchmark.throughput":
+  6371560,222 ±(99.9%) 153928,938 ops/s [Average]
+  (min, avg, max) = (6250131,449, 6371560,222, 6537427,249), stdev = 101814,462
+  CI (99.9%): [6217631,284, 6525489,159] (assumes normal distribution)
+
+
+# JMH version: 1.37
+# VM version: JDK 21.0.8, Java HotSpot(TM) 64-Bit Server VM, 21.0.8+12-LTS-250
+# VM invoker: /Library/Java/JavaVirtualMachines/jdk-21.jdk/Contents/Home/bin/java
+# VM options: -Dbench.args=EngineBenchmark -p book=treemap -rf json -rff reports/d/plugged/rounds/r2-treemap.json -Xms2g -Xmx2g
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 5 iterations, 2 s each
+# Measurement: 5 iterations, 2 s each
+# Timeout: 10 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Sampling time
+# Benchmark: com.exchange.engine.bench.EngineBenchmark.latency
+# Parameters: (book = treemap, workload = replay)
+
+# Run progress: 50,00% complete, ETA 00:01:21
+# Fork: 1 of 2
+# Warmup Iteration   1: 175,178 ±(99.9%) 46,918 ns/op
+# Warmup Iteration   2: 247,511 ±(99.9%) 169,591 ns/op
+# Warmup Iteration   3: 197,661 ±(99.9%) 70,095 ns/op
+# Warmup Iteration   4: 198,075 ±(99.9%) 70,982 ns/op
+# Warmup Iteration   5: 181,484 ±(99.9%) 77,127 ns/op
+Iteration   1: 203,661 ±(99.9%) 72,743 ns/op
+                 p0.00:   ≈ 0 ns/op
+                 p0.50:   83,000 ns/op
+                 p0.90:   125,000 ns/op
+                 p0.95:   167,000 ns/op
+                 p0.99:   250,000 ns/op
+                 p0.999:  17292,000 ns/op
+                 p0.9999: 293510,144 ns/op
+                 p1.00:   379904,000 ns/op
+
+Iteration   2: 202,631 ±(99.9%) 70,154 ns/op
+                 p0.00:   ≈ 0 ns/op
+                 p0.50:   83,000 ns/op
+                 p0.90:   125,000 ns/op
+                 p0.95:   167,000 ns/op
+                 p0.99:   250,000 ns/op
+                 p0.999:  16612,928 ns/op
+                 p0.9999: 283655,987 ns/op
+                 p1.00:   292864,000 ns/op
+
+Iteration   3: 195,064 ±(99.9%) 82,105 ns/op
+                 p0.00:   ≈ 0 ns/op
+                 p0.50:   83,000 ns/op
+                 p0.90:   125,000 ns/op
+                 p0.95:   167,000 ns/op
+                 p0.99:   250,000 ns/op
+                 p0.999:  4520,720 ns/op
+                 p0.9999: 304382,464 ns/op
+                 p1.00:   377344,000 ns/op
+
+Iteration   4: 169,197 ±(99.9%) 66,470 ns/op
+                 p0.00:   ≈ 0 ns/op
+                 p0.50:   83,000 ns/op
+                 p0.90:   125,000 ns/op
+                 p0.95:   167,000 ns/op
+                 p0.99:   250,000 ns/op
+                 p0.999:  2336,600 ns/op
+                 p0.9999: 294118,400 ns/op
+                 p1.00:   299008,000 ns/op
+
+Iteration   5: 199,469 ±(99.9%) 69,039 ns/op
+                 p0.00:   ≈ 0 ns/op
+                 p0.50:   83,000 ns/op
+                 p0.90:   125,000 ns/op
+                 p0.95:   167,000 ns/op
+                 p0.99:   250,000 ns/op
+                 p0.999:  16939,200 ns/op
+                 p0.9999: 295157,760 ns/op
+                 p1.00:   306688,000 ns/op
+
+
+# Run progress: 62,50% complete, ETA 00:01:01
+# Fork: 2 of 2
+# Warmup Iteration   1: 199,570 ±(99.9%) 95,869 ns/op
+# Warmup Iteration   2: 208,255 ±(99.9%) 90,330 ns/op
+# Warmup Iteration   3: 177,605 ±(99.9%) 62,542 ns/op
+# Warmup Iteration   4: 221,564 ±(99.9%) 84,391 ns/op
+# Warmup Iteration   5: 186,812 ±(99.9%) 79,883 ns/op
+Iteration   1: 184,454 ±(99.9%) 63,113 ns/op
+                 p0.00:   ≈ 0 ns/op
+                 p0.50:   83,000 ns/op
+                 p0.90:   125,000 ns/op
+                 p0.95:   167,000 ns/op
+                 p0.99:   250,000 ns/op
+                 p0.999:  10405,440 ns/op
+                 p0.9999: 259598,336 ns/op
+                 p1.00:   305664,000 ns/op
+
+Iteration   2: 226,830 ±(99.9%) 84,309 ns/op
+                 p0.00:   ≈ 0 ns/op
+                 p0.50:   83,000 ns/op
+                 p0.90:   125,000 ns/op
+                 p0.95:   167,000 ns/op
+                 p0.99:   250,000 ns/op
+                 p0.999:  27023,936 ns/op
+                 p0.9999: 325509,888 ns/op
+                 p1.00:   364032,000 ns/op
+
+Iteration   3: 174,226 ±(99.9%) 75,219 ns/op
+                 p0.00:   ≈ 0 ns/op
+                 p0.50:   83,000 ns/op
+                 p0.90:   125,000 ns/op
+                 p0.95:   167,000 ns/op
+                 p0.99:   250,000 ns/op
+                 p0.999:  2108,000 ns/op
+                 p0.9999: 299105,280 ns/op
+                 p1.00:   465920,000 ns/op
+
+Iteration   4: 195,367 ±(99.9%) 80,329 ns/op
+                 p0.00:   ≈ 0 ns/op
+                 p0.50:   83,000 ns/op
+                 p0.90:   125,000 ns/op
+                 p0.95:   167,000 ns/op
+                 p0.99:   250,000 ns/op
+                 p0.999:  4421,672 ns/op
+                 p0.9999: 299077,018 ns/op
+                 p1.00:   329728,000 ns/op
+
+Iteration   5: 184,922 ±(99.9%) 77,146 ns/op
+                 p0.00:   ≈ 0 ns/op
+                 p0.50:   83,000 ns/op
+                 p0.90:   125,000 ns/op
+                 p0.95:   167,000 ns/op
+                 p0.99:   250,000 ns/op
+                 p0.999:  3148,408 ns/op
+                 p0.9999: 309112,269 ns/op
+                 p1.00:   429056,000 ns/op
+
+
+
+Result "com.exchange.engine.bench.EngineBenchmark.latency":
+  N = 424637
+  mean =    193,587 ±(99.9%) 23,502 ns/op
+
+  Histogram, ns/op:
+    [     0,000,  50000,000) = 424404 
+    [ 50000,000, 100000,000) = 81 
+    [100000,000, 150000,000) = 46 
+    [150000,000, 200000,000) = 36 
+    [200000,000, 250000,000) = 0 
+    [250000,000, 300000,000) = 40 
+    [300000,000, 350000,000) = 24 
+    [350000,000, 400000,000) = 4 
+    [400000,000, 450000,000) = 1 
+
+  Percentiles, ns/op:
+      p(0,0000) =        ≈ 0 ns/op
+     p(50,0000) =     83,000 ns/op
+     p(90,0000) =    125,000 ns/op
+     p(95,0000) =    167,000 ns/op
+     p(99,0000) =    250,000 ns/op
+     p(99,9000) =   8208,000 ns/op
+     p(99,9900) = 295973,069 ns/op
+     p(99,9990) = 374064,189 ns/op
+     p(99,9999) = 465920,000 ns/op
+    p(100,0000) = 465920,000 ns/op
+
+
+# JMH version: 1.37
+# VM version: JDK 21.0.8, Java HotSpot(TM) 64-Bit Server VM, 21.0.8+12-LTS-250
+# VM invoker: /Library/Java/JavaVirtualMachines/jdk-21.jdk/Contents/Home/bin/java
+# VM options: -Dbench.args=EngineBenchmark -p book=treemap -rf json -rff reports/d/plugged/rounds/r2-treemap.json -Xms2g -Xmx2g
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 5 iterations, 2 s each
+# Measurement: 5 iterations, 2 s each
+# Timeout: 10 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Sampling time
+# Benchmark: com.exchange.engine.bench.EngineBenchmark.latency
+# Parameters: (book = treemap, workload = synthetic)
+
+# Run progress: 75,00% complete, ETA 00:00:40
+# Fork: 1 of 2
+# Warmup Iteration   1: 216,888 ±(99.9%) 115,964 ns/op
+# Warmup Iteration   2: 150,480 ±(99.9%) 8,602 ns/op
+# Warmup Iteration   3: 136,209 ±(99.9%) 3,235 ns/op
+# Warmup Iteration   4: 284,043 ±(99.9%) 488,033 ns/op
+# Warmup Iteration   5: 290,911 ±(99.9%) 310,423 ns/op
+Iteration   1: 1715,381 ±(99.9%) 5012,483 ns/op
+                 p0.00:   ≈ 0 ns/op
+                 p0.50:   125,000 ns/op
+                 p0.90:   250,000 ns/op
+                 p0.95:   292,000 ns/op
+                 p0.99:   459,000 ns/op
+                 p0.999:  1436,244 ns/op
+                 p0.9999: 68890,240 ns/op
+                 p1.00:   72351744,000 ns/op
+
+Iteration   2: 1260,944 ±(99.9%) 1307,799 ns/op
+                 p0.00:   ≈ 0 ns/op
+                 p0.50:   125,000 ns/op
+                 p0.90:   250,000 ns/op
+                 p0.95:   292,000 ns/op
+                 p0.99:   458,000 ns/op
+                 p0.999:  917,000 ns/op
+                 p0.9999: 7215008,973 ns/op
+                 p1.00:   7520256,000 ns/op
+
+Iteration   3: 179,885 ±(99.9%) 109,855 ns/op
+                 p0.00:   ≈ 0 ns/op
+                 p0.50:   125,000 ns/op
+                 p0.90:   250,000 ns/op
+                 p0.95:   333,000 ns/op
+                 p0.99:   500,000 ns/op
+                 p0.999:  1199,348 ns/op
+                 p0.9999: 10253,411 ns/op
+                 p1.00:   1566720,000 ns/op
+
+Iteration   4: 403,937 ±(99.9%) 300,579 ns/op
+                 p0.00:   ≈ 0 ns/op
+                 p0.50:   125,000 ns/op
+                 p0.90:   250,000 ns/op
+                 p0.95:   292,000 ns/op
+                 p0.99:   458,000 ns/op
+                 p0.999:  1242,440 ns/op
+                 p0.9999: 1566646,272 ns/op
+                 p1.00:   1921024,000 ns/op
+
+Iteration   5: 136,307 ±(99.9%) 3,052 ns/op
+                 p0.00:   ≈ 0 ns/op
+                 p0.50:   125,000 ns/op
+                 p0.90:   250,000 ns/op
+                 p0.95:   292,000 ns/op
+                 p0.99:   458,000 ns/op
+                 p0.999:  942,133 ns/op
+                 p0.9999: 5339,207 ns/op
+                 p1.00:   32448,000 ns/op
+
+
+# Run progress: 87,50% complete, ETA 00:00:20
+# Fork: 2 of 2
+# Warmup Iteration   1: 239,030 ±(99.9%) 130,781 ns/op
+# Warmup Iteration   2: 165,644 ±(99.9%) 52,869 ns/op
+# Warmup Iteration   3: 210,260 ±(99.9%) 230,311 ns/op
+# Warmup Iteration   4: 148,630 ±(99.9%) 25,312 ns/op
+# Warmup Iteration   5: 156,604 ±(99.9%) 21,032 ns/op
+Iteration   1: 210,486 ±(99.9%) 124,693 ns/op
+                 p0.00:   ≈ 0 ns/op
+                 p0.50:   125,000 ns/op
+                 p0.90:   250,000 ns/op
+                 p0.95:   333,000 ns/op
+                 p0.99:   458,000 ns/op
+                 p0.999:  875,000 ns/op
+                 p0.9999: 152976,461 ns/op
+                 p1.00:   1536000,000 ns/op
+
+Iteration   2: 1117,789 ±(99.9%) 1823,363 ns/op
+                 p0.00:   ≈ 0 ns/op
+                 p0.50:   125,000 ns/op
+                 p0.90:   250,000 ns/op
+                 p0.95:   333,000 ns/op
+                 p0.99:   500,000 ns/op
+                 p0.999:  1082,952 ns/op
+                 p0.9999: 3440828,416 ns/op
+                 p1.00:   24805376,000 ns/op
+
+Iteration   3: 216,875 ±(99.9%) 128,494 ns/op
+                 p0.00:   ≈ 0 ns/op
+                 p0.50:   125,000 ns/op
+                 p0.90:   250,000 ns/op
+                 p0.95:   333,000 ns/op
+                 p0.99:   458,620 ns/op
+                 p0.999:  1122,480 ns/op
+                 p0.9999: 346108,621 ns/op
+                 p1.00:   1550336,000 ns/op
+
+Iteration   4: 175,820 ±(99.9%) 39,280 ns/op
+                 p0.00:   ≈ 0 ns/op
+                 p0.50:   125,000 ns/op
+                 p0.90:   250,000 ns/op
+                 p0.95:   333,000 ns/op
+                 p0.99:   459,000 ns/op
+                 p0.999:  922,535 ns/op
+                 p0.9999: 156532,224 ns/op
+                 p1.00:   314368,000 ns/op
+
+Iteration   5: 152,208 ±(99.9%) 19,025 ns/op
+                 p0.00:   ≈ 0 ns/op
+                 p0.50:   125,000 ns/op
+                 p0.90:   250,000 ns/op
+                 p0.95:   333,000 ns/op
+                 p0.99:   500,000 ns/op
+                 p0.999:  875,000 ns/op
+                 p0.9999: 21753,976 ns/op
+                 p1.00:   163584,000 ns/op
+
+
+
+Result "com.exchange.engine.bench.EngineBenchmark.latency":
+  N = 488419
+  mean =    554,069 ±(99.9%) 537,415 ns/op
+
+  Histogram, ns/op:
+    [       0,000,  5000000,000) = 488409 
+    [ 5000000,000, 10000000,000) = 8 
+    [10000000,000, 15000000,000) = 0 
+    [15000000,000, 20000000,000) = 0 
+    [20000000,000, 25000000,000) = 1 
+    [25000000,000, 30000000,000) = 0 
+    [30000000,000, 35000000,000) = 0 
+    [35000000,000, 40000000,000) = 0 
+    [40000000,000, 45000000,000) = 0 
+    [45000000,000, 50000000,000) = 0 
+    [50000000,000, 55000000,000) = 0 
+    [55000000,000, 60000000,000) = 0 
+    [60000000,000, 65000000,000) = 0 
+    [65000000,000, 70000000,000) = 0 
+    [70000000,000, 75000000,000) = 1 
+
+  Percentiles, ns/op:
+      p(0,0000) =        ≈ 0 ns/op
+     p(50,0000) =    125,000 ns/op
+     p(90,0000) =    250,000 ns/op
+     p(95,0000) =    333,000 ns/op
+     p(99,0000) =    459,000 ns/op
+     p(99,9000) =   1000,000 ns/op
+     p(99,9900) = 151498,240 ns/op
+     p(99,9990) = 7304763,802 ns/op
+     p(99,9999) = 72351744,000 ns/op
+    p(100,0000) = 72351744,000 ns/op
+
+
+# Run complete. Total time: 00:02:43
+
+REMEMBER: The numbers below are just data. To gain reusable insights, you need to follow up on
+why the numbers are the way they are. Use profilers (see -prof, -lprof), design factorial
+experiments, perform baseline and negative tests that provide experimental control, make sure
+the benchmarking environment is safe on JVM/OS/HW level, ask for reviews from the domain experts.
+Do not assume the numbers tell you what you want them to tell.
+
+NOTE: Current JVM experimentally supports Compiler Blackholes, and they are in use. Please exercise
+extra caution when trusting the results, look into the generated code to check the benchmark still
+works, and factor in a small probability of new VM bugs. Additionally, while comparisons between
+different JVMs are already problematic, the performance difference caused by different Blackhole
+modes can be very significant. Please make sure you use the consistent Blackhole mode for comparisons.
+
+Benchmark                         (book)  (workload)    Mode     Cnt         Score        Error  Units
+EngineBenchmark.throughput       treemap      replay   thrpt      10  11121782,514 ± 164833,639  ops/s
+EngineBenchmark.throughput       treemap   synthetic   thrpt      10   6371560,222 ± 153928,938  ops/s
+EngineBenchmark.latency          treemap      replay  sample  424637       193,587 ±     23,502  ns/op
+EngineBenchmark.latency:p0.00    treemap      replay  sample                   ≈ 0               ns/op
+EngineBenchmark.latency:p0.50    treemap      replay  sample                83,000               ns/op
+EngineBenchmark.latency:p0.90    treemap      replay  sample               125,000               ns/op
+EngineBenchmark.latency:p0.95    treemap      replay  sample               167,000               ns/op
+EngineBenchmark.latency:p0.99    treemap      replay  sample               250,000               ns/op
+EngineBenchmark.latency:p0.999   treemap      replay  sample              8208,000               ns/op
+EngineBenchmark.latency:p0.9999  treemap      replay  sample            295973,069               ns/op
+EngineBenchmark.latency:p1.00    treemap      replay  sample            465920,000               ns/op
+EngineBenchmark.latency          treemap   synthetic  sample  488419       554,069 ±    537,415  ns/op
+EngineBenchmark.latency:p0.00    treemap   synthetic  sample                   ≈ 0               ns/op
+EngineBenchmark.latency:p0.50    treemap   synthetic  sample               125,000               ns/op
+EngineBenchmark.latency:p0.90    treemap   synthetic  sample               250,000               ns/op
+EngineBenchmark.latency:p0.95    treemap   synthetic  sample               333,000               ns/op
+EngineBenchmark.latency:p0.99    treemap   synthetic  sample               459,000               ns/op
+EngineBenchmark.latency:p0.999   treemap   synthetic  sample              1000,000               ns/op
+EngineBenchmark.latency:p0.9999  treemap   synthetic  sample            151498,240               ns/op
+EngineBenchmark.latency:p1.00    treemap   synthetic  sample          72351744,000               ns/op
+
+Benchmark result is saved to reports/d/plugged/rounds/r2-treemap.json

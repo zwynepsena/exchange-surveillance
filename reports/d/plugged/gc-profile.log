@@ -1,0 +1,349 @@
+# JMH version: 1.37
+# VM version: JDK 21.0.8, Java HotSpot(TM) 64-Bit Server VM, 21.0.8+12-LTS-250
+# VM invoker: /Library/Java/JavaVirtualMachines/jdk-21.jdk/Contents/Home/bin/java
+# VM options: -Dbench.args=EngineBenchmark.throughput -f 1 -prof gc -rf json -rff reports/d/plugged/gc-profile.json -Xms2g -Xmx2g
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 5 iterations, 2 s each
+# Measurement: 5 iterations, 2 s each
+# Timeout: 10 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Throughput, ops/time
+# Benchmark: com.exchange.engine.bench.EngineBenchmark.throughput
+# Parameters: (book = treemap, workload = replay)
+
+# Run progress: 0,00% complete, ETA 00:01:20
+# Fork: 1 of 1
+# Warmup Iteration   1: 10198909,425 ops/s
+# Warmup Iteration   2: 10930945,952 ops/s
+# Warmup Iteration   3: 10697479,698 ops/s
+# Warmup Iteration   4: 10797768,972 ops/s
+# Warmup Iteration   5: 11029756,579 ops/s
+Iteration   1: 10763568,344 ops/s
+                 gc.alloc.rate:      2011,691 MB/sec
+                 gc.alloc.rate.norm: 195,987 B/op
+                 gc.count:           3,000 counts
+                 gc.time:            5,000 ms
+
+Iteration   2: 11032803,878 ops/s
+                 gc.alloc.rate:      2062,171 MB/sec
+                 gc.alloc.rate.norm: 196,003 B/op
+                 gc.count:           3,000 counts
+                 gc.time:            5,000 ms
+
+Iteration   3: 10914441,817 ops/s
+                 gc.alloc.rate:      2039,811 MB/sec
+                 gc.alloc.rate.norm: 195,990 B/op
+                 gc.count:           4,000 counts
+                 gc.time:            7,000 ms
+
+Iteration   4: 10785659,350 ops/s
+                 gc.alloc.rate:      2016,366 MB/sec
+                 gc.alloc.rate.norm: 196,046 B/op
+                 gc.count:           3,000 counts
+                 gc.time:            5,000 ms
+
+Iteration   5: 11000728,955 ops/s
+                 gc.alloc.rate:      2056,083 MB/sec
+                 gc.alloc.rate.norm: 195,995 B/op
+                 gc.count:           3,000 counts
+                 gc.time:            5,000 ms
+
+
+
+Result "com.exchange.engine.bench.EngineBenchmark.throughput":
+  10899440,469 ±(99.9%) 470336,783 ops/s [Average]
+  (min, avg, max) = (10763568,344, 10899440,469, 11032803,878), stdev = 122144,969
+  CI (99.9%): [10429103,685, 11369777,252] (assumes normal distribution)
+
+Secondary result "com.exchange.engine.bench.EngineBenchmark.throughput:gc.alloc.rate":
+  2037,224 ±(99.9%) 87,633 MB/sec [Average]
+  (min, avg, max) = (2011,691, 2037,224, 2062,171), stdev = 22,758
+  CI (99.9%): [1949,591, 2124,857] (assumes normal distribution)
+
+Secondary result "com.exchange.engine.bench.EngineBenchmark.throughput:gc.alloc.rate.norm":
+  196,004 ±(99.9%) 0,092 B/op [Average]
+  (min, avg, max) = (195,987, 196,004, 196,046), stdev = 0,024
+  CI (99.9%): [195,912, 196,096] (assumes normal distribution)
+
+Secondary result "com.exchange.engine.bench.EngineBenchmark.throughput:gc.count":
+  16,000 ±(99.9%) 0,001 counts [Sum]
+  (min, avg, max) = (3,000, 3,200, 4,000), stdev = 0,447
+  CI (99.9%): [16,000, 16,000] (assumes normal distribution)
+
+Secondary result "com.exchange.engine.bench.EngineBenchmark.throughput:gc.time":
+  27,000 ±(99.9%) 0,001 ms [Sum]
+  (min, avg, max) = (5,000, 5,400, 7,000), stdev = 0,894
+  CI (99.9%): [27,000, 27,000] (assumes normal distribution)
+
+
+# JMH version: 1.37
+# VM version: JDK 21.0.8, Java HotSpot(TM) 64-Bit Server VM, 21.0.8+12-LTS-250
+# VM invoker: /Library/Java/JavaVirtualMachines/jdk-21.jdk/Contents/Home/bin/java
+# VM options: -Dbench.args=EngineBenchmark.throughput -f 1 -prof gc -rf json -rff reports/d/plugged/gc-profile.json -Xms2g -Xmx2g
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 5 iterations, 2 s each
+# Measurement: 5 iterations, 2 s each
+# Timeout: 10 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Throughput, ops/time
+# Benchmark: com.exchange.engine.bench.EngineBenchmark.throughput
+# Parameters: (book = treemap, workload = synthetic)
+
+# Run progress: 25,00% complete, ETA 00:01:01
+# Fork: 1 of 1
+# Warmup Iteration   1: 6284885,261 ops/s
+# Warmup Iteration   2: 6073796,820 ops/s
+# Warmup Iteration   3: 6429804,170 ops/s
+# Warmup Iteration   4: 6433503,698 ops/s
+# Warmup Iteration   5: 6229043,012 ops/s
+Iteration   1: 6330569,132 ops/s
+                 gc.alloc.rate:      1011,879 MB/sec
+                 gc.alloc.rate.norm: 167,615 B/op
+                 gc.count:           7,000 counts
+                 gc.time:            181,000 ms
+
+Iteration   2: 6455314,419 ops/s
+                 gc.alloc.rate:      1031,868 MB/sec
+                 gc.alloc.rate.norm: 167,623 B/op
+                 gc.count:           6,000 counts
+                 gc.time:            156,000 ms
+
+Iteration   3: 6305097,789 ops/s
+                 gc.alloc.rate:      1007,414 MB/sec
+                 gc.alloc.rate.norm: 167,552 B/op
+                 gc.count:           5,000 counts
+                 gc.time:            147,000 ms
+
+Iteration   4: 6419224,714 ops/s
+                 gc.alloc.rate:      1026,435 MB/sec
+                 gc.alloc.rate.norm: 167,677 B/op
+                 gc.count:           6,000 counts
+                 gc.time:            191,000 ms
+
+Iteration   5: 6471856,591 ops/s
+                 gc.alloc.rate:      1034,444 MB/sec
+                 gc.alloc.rate.norm: 167,613 B/op
+                 gc.count:           5,000 counts
+                 gc.time:            144,000 ms
+
+
+
+Result "com.exchange.engine.bench.EngineBenchmark.throughput":
+  6396412,529 ±(99.9%) 287868,598 ops/s [Average]
+  (min, avg, max) = (6305097,789, 6396412,529, 6471856,591), stdev = 74758,561
+  CI (99.9%): [6108543,931, 6684281,127] (assumes normal distribution)
+
+Secondary result "com.exchange.engine.bench.EngineBenchmark.throughput:gc.alloc.rate":
+  1022,408 ±(99.9%) 46,617 MB/sec [Average]
+  (min, avg, max) = (1007,414, 1022,408, 1034,444), stdev = 12,106
+  CI (99.9%): [975,791, 1069,025] (assumes normal distribution)
+
+Secondary result "com.exchange.engine.bench.EngineBenchmark.throughput:gc.alloc.rate.norm":
+  167,616 ±(99.9%) 0,171 B/op [Average]
+  (min, avg, max) = (167,552, 167,616, 167,677), stdev = 0,045
+  CI (99.9%): [167,445, 167,787] (assumes normal distribution)
+
+Secondary result "com.exchange.engine.bench.EngineBenchmark.throughput:gc.count":
+  29,000 ±(99.9%) 0,001 counts [Sum]
+  (min, avg, max) = (5,000, 5,800, 7,000), stdev = 0,837
+  CI (99.9%): [29,000, 29,000] (assumes normal distribution)
+
+Secondary result "com.exchange.engine.bench.EngineBenchmark.throughput:gc.time":
+  819,000 ±(99.9%) 0,001 ms [Sum]
+  (min, avg, max) = (144,000, 163,800, 191,000), stdev = 21,040
+  CI (99.9%): [819,000, 819,000] (assumes normal distribution)
+
+
+# JMH version: 1.37
+# VM version: JDK 21.0.8, Java HotSpot(TM) 64-Bit Server VM, 21.0.8+12-LTS-250
+# VM invoker: /Library/Java/JavaVirtualMachines/jdk-21.jdk/Contents/Home/bin/java
+# VM options: -Dbench.args=EngineBenchmark.throughput -f 1 -prof gc -rf json -rff reports/d/plugged/gc-profile.json -Xms2g -Xmx2g
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 5 iterations, 2 s each
+# Measurement: 5 iterations, 2 s each
+# Timeout: 10 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Throughput, ops/time
+# Benchmark: com.exchange.engine.bench.EngineBenchmark.throughput
+# Parameters: (book = array, workload = replay)
+
+# Run progress: 50,00% complete, ETA 00:00:41
+# Fork: 1 of 1
+# Warmup Iteration   1: 15246093,757 ops/s
+# Warmup Iteration   2: 15830908,642 ops/s
+# Warmup Iteration   3: 15760060,124 ops/s
+# Warmup Iteration   4: 15757085,400 ops/s
+# Warmup Iteration   5: 15898633,494 ops/s
+Iteration   1: 15603922,960 ops/s
+                 gc.alloc.rate:      1542,014 MB/sec
+                 gc.alloc.rate.norm: 103,629 B/op
+                 gc.count:           3,000 counts
+                 gc.time:            5,000 ms
+
+Iteration   2: 15697239,789 ops/s
+                 gc.alloc.rate:      1551,311 MB/sec
+                 gc.alloc.rate.norm: 103,633 B/op
+                 gc.count:           2,000 counts
+                 gc.time:            3,000 ms
+
+Iteration   3: 15937678,374 ops/s
+                 gc.alloc.rate:      1574,957 MB/sec
+                 gc.alloc.rate.norm: 103,626 B/op
+                 gc.count:           3,000 counts
+                 gc.time:            5,000 ms
+
+Iteration   4: 15676290,266 ops/s
+                 gc.alloc.rate:      1549,351 MB/sec
+                 gc.alloc.rate.norm: 103,644 B/op
+                 gc.count:           2,000 counts
+                 gc.time:            4,000 ms
+
+Iteration   5: 15856657,872 ops/s
+                 gc.alloc.rate:      1566,946 MB/sec
+                 gc.alloc.rate.norm: 103,629 B/op
+                 gc.count:           3,000 counts
+                 gc.time:            5,000 ms
+
+
+
+Result "com.exchange.engine.bench.EngineBenchmark.throughput":
+  15754357,852 ±(99.9%) 530981,966 ops/s [Average]
+  (min, avg, max) = (15603922,960, 15754357,852, 15937678,374), stdev = 137894,330
+  CI (99.9%): [15223375,886, 16285339,818] (assumes normal distribution)
+
+Secondary result "com.exchange.engine.bench.EngineBenchmark.throughput:gc.alloc.rate":
+  1556,916 ±(99.9%) 52,260 MB/sec [Average]
+  (min, avg, max) = (1542,014, 1556,916, 1574,957), stdev = 13,572
+  CI (99.9%): [1504,656, 1609,176] (assumes normal distribution)
+
+Secondary result "com.exchange.engine.bench.EngineBenchmark.throughput:gc.alloc.rate.norm":
+  103,632 ±(99.9%) 0,027 B/op [Average]
+  (min, avg, max) = (103,626, 103,632, 103,644), stdev = 0,007
+  CI (99.9%): [103,605, 103,660] (assumes normal distribution)
+
+Secondary result "com.exchange.engine.bench.EngineBenchmark.throughput:gc.count":
+  13,000 ±(99.9%) 0,001 counts [Sum]
+  (min, avg, max) = (2,000, 2,600, 3,000), stdev = 0,548
+  CI (99.9%): [13,000, 13,000] (assumes normal distribution)
+
+Secondary result "com.exchange.engine.bench.EngineBenchmark.throughput:gc.time":
+  22,000 ±(99.9%) 0,001 ms [Sum]
+  (min, avg, max) = (3,000, 4,400, 5,000), stdev = 0,894
+  CI (99.9%): [22,000, 22,000] (assumes normal distribution)
+
+
+# JMH version: 1.37
+# VM version: JDK 21.0.8, Java HotSpot(TM) 64-Bit Server VM, 21.0.8+12-LTS-250
+# VM invoker: /Library/Java/JavaVirtualMachines/jdk-21.jdk/Contents/Home/bin/java
+# VM options: -Dbench.args=EngineBenchmark.throughput -f 1 -prof gc -rf json -rff reports/d/plugged/gc-profile.json -Xms2g -Xmx2g
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 5 iterations, 2 s each
+# Measurement: 5 iterations, 2 s each
+# Timeout: 10 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Throughput, ops/time
+# Benchmark: com.exchange.engine.bench.EngineBenchmark.throughput
+# Parameters: (book = array, workload = synthetic)
+
+# Run progress: 75,00% complete, ETA 00:00:20
+# Fork: 1 of 1
+# Warmup Iteration   1: 9434526,109 ops/s
+# Warmup Iteration   2: 9524678,793 ops/s
+# Warmup Iteration   3: 9866745,592 ops/s
+# Warmup Iteration   4: 9587220,407 ops/s
+# Warmup Iteration   5: 9702487,577 ops/s
+Iteration   1: 9887503,429 ops/s
+                 gc.alloc.rate:      969,780 MB/sec
+                 gc.alloc.rate.norm: 102,852 B/op
+                 gc.count:           6,000 counts
+                 gc.time:            214,000 ms
+
+Iteration   2: 9550849,073 ops/s
+                 gc.alloc.rate:      937,093 MB/sec
+                 gc.alloc.rate.norm: 102,890 B/op
+                 gc.count:           9,000 counts
+                 gc.time:            251,000 ms
+
+Iteration   3: 9398916,482 ops/s
+                 gc.alloc.rate:      923,657 MB/sec
+                 gc.alloc.rate.norm: 103,054 B/op
+                 gc.count:           6,000 counts
+                 gc.time:            218,000 ms
+
+Iteration   4: 9556524,445 ops/s
+                 gc.alloc.rate:      939,249 MB/sec
+                 gc.alloc.rate.norm: 103,065 B/op
+                 gc.count:           8,000 counts
+                 gc.time:            254,000 ms
+
+Iteration   5: 9875505,505 ops/s
+                 gc.alloc.rate:      968,756 MB/sec
+                 gc.alloc.rate.norm: 102,871 B/op
+                 gc.count:           7,000 counts
+                 gc.time:            206,000 ms
+
+
+
+Result "com.exchange.engine.bench.EngineBenchmark.throughput":
+  9653859,787 ±(99.9%) 836568,768 ops/s [Average]
+  (min, avg, max) = (9398916,482, 9653859,787, 9887503,429), stdev = 217254,252
+  CI (99.9%): [8817291,019, 10490428,555] (assumes normal distribution)
+
+Secondary result "com.exchange.engine.bench.EngineBenchmark.throughput:gc.alloc.rate":
+  947,707 ±(99.9%) 79,217 MB/sec [Average]
+  (min, avg, max) = (923,657, 947,707, 969,780), stdev = 20,572
+  CI (99.9%): [868,491, 1026,924] (assumes normal distribution)
+
+Secondary result "com.exchange.engine.bench.EngineBenchmark.throughput:gc.alloc.rate.norm":
+  102,947 ±(99.9%) 0,401 B/op [Average]
+  (min, avg, max) = (102,852, 102,947, 103,065), stdev = 0,104
+  CI (99.9%): [102,546, 103,347] (assumes normal distribution)
+
+Secondary result "com.exchange.engine.bench.EngineBenchmark.throughput:gc.count":
+  36,000 ±(99.9%) 0,001 counts [Sum]
+  (min, avg, max) = (6,000, 7,200, 9,000), stdev = 1,304
+  CI (99.9%): [36,000, 36,000] (assumes normal distribution)
+
+Secondary result "com.exchange.engine.bench.EngineBenchmark.throughput:gc.time":
+  1143,000 ±(99.9%) 0,001 ms [Sum]
+  (min, avg, max) = (206,000, 228,600, 254,000), stdev = 22,267
+  CI (99.9%): [1143,000, 1143,000] (assumes normal distribution)
+
+
+# Run complete. Total time: 00:01:21
+
+REMEMBER: The numbers below are just data. To gain reusable insights, you need to follow up on
+why the numbers are the way they are. Use profilers (see -prof, -lprof), design factorial
+experiments, perform baseline and negative tests that provide experimental control, make sure
+the benchmarking environment is safe on JVM/OS/HW level, ask for reviews from the domain experts.
+Do not assume the numbers tell you what you want them to tell.
+
+NOTE: Current JVM experimentally supports Compiler Blackholes, and they are in use. Please exercise
+extra caution when trusting the results, look into the generated code to check the benchmark still
+works, and factor in a small probability of new VM bugs. Additionally, while comparisons between
+different JVMs are already problematic, the performance difference caused by different Blackhole
+modes can be very significant. Please make sure you use the consistent Blackhole mode for comparisons.
+
+Benchmark                                       (book)  (workload)   Mode  Cnt         Score        Error   Units
+EngineBenchmark.throughput                     treemap      replay  thrpt    5  10899440,469 ± 470336,783   ops/s
+EngineBenchmark.throughput:gc.alloc.rate       treemap      replay  thrpt    5      2037,224 ±     87,633  MB/sec
+EngineBenchmark.throughput:gc.alloc.rate.norm  treemap      replay  thrpt    5       196,004 ±      0,092    B/op
+EngineBenchmark.throughput:gc.count            treemap      replay  thrpt    5        16,000               counts
+EngineBenchmark.throughput:gc.time             treemap      replay  thrpt    5        27,000                   ms
+EngineBenchmark.throughput                     treemap   synthetic  thrpt    5   6396412,529 ± 287868,598   ops/s
+EngineBenchmark.throughput:gc.alloc.rate       treemap   synthetic  thrpt    5      1022,408 ±     46,617  MB/sec
+EngineBenchmark.throughput:gc.alloc.rate.norm  treemap   synthetic  thrpt    5       167,616 ±      0,171    B/op
+EngineBenchmark.throughput:gc.count            treemap   synthetic  thrpt    5        29,000               counts
+EngineBenchmark.throughput:gc.time             treemap   synthetic  thrpt    5       819,000                   ms
+EngineBenchmark.throughput                       array      replay  thrpt    5  15754357,852 ± 530981,966   ops/s
+EngineBenchmark.throughput:gc.alloc.rate         array      replay  thrpt    5      1556,916 ±     52,260  MB/sec
+EngineBenchmark.throughput:gc.alloc.rate.norm    array      replay  thrpt    5       103,632 ±      0,027    B/op
+EngineBenchmark.throughput:gc.count              array      replay  thrpt    5        13,000               counts
+EngineBenchmark.throughput:gc.time               array      replay  thrpt    5        22,000                   ms
+EngineBenchmark.throughput                       array   synthetic  thrpt    5   9653859,787 ± 836568,768   ops/s
+EngineBenchmark.throughput:gc.alloc.rate         array   synthetic  thrpt    5       947,707 ±     79,217  MB/sec
+EngineBenchmark.throughput:gc.alloc.rate.norm    array   synthetic  thrpt    5       102,947 ±      0,401    B/op
+EngineBenchmark.throughput:gc.count              array   synthetic  thrpt    5        36,000               counts
+EngineBenchmark.throughput:gc.time               array   synthetic  thrpt    5      1143,000                   ms
+
+Benchmark result is saved to reports/d/plugged/gc-profile.json
