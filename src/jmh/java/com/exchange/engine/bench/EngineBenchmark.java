@@ -1,6 +1,7 @@
 package com.exchange.engine.bench;
 
 import com.exchange.engine.MatchingEngine;
+import com.exchange.engine.book.ArrayOrderBook;
 import com.exchange.engine.book.OrderBook;
 import com.exchange.engine.book.TreeMapOrderBook;
 import com.exchange.engine.command.EngineCommand;
@@ -32,7 +33,7 @@ public class EngineBenchmark {
     @Param({"replay", "synthetic"})
     public String workload;
 
-    @Param({"treemap"})
+    @Param({"treemap", "array"})
     public String book;
 
     private Workload w;
@@ -51,6 +52,8 @@ public class EngineBenchmark {
     static Supplier<OrderBook> books(String name) {
         return switch (name) {
             case "treemap" -> TreeMapOrderBook::new;
+            case "array" -> ArrayOrderBook::new;
+            case "array-presized" -> () -> new ArrayOrderBook(1 << 14, ArrayOrderBook.DEFAULT_MAX_LEVELS);  // diagnosis only
             default -> throw new IllegalArgumentException("Unknown book: " + name);
         };
     }
