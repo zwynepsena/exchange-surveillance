@@ -188,6 +188,36 @@ Run 1 in [`reports/b4/test_runs.jsonl`](reports/b4/test_runs.jsonl): LightGBM `d
 - Wash trading is the hard case. A ring that also trades with outsiders is caught in only 59 % of its windows.
 - Every alert carries its reasons, as SHAP values translated into sentences about measured behaviour. Example: "cancelled 96% of the quantity it placed over the last 30 min; its largest order was 56.0× the market's typical size".
 
+#### Why the scores are high (and why they are not leakage)
+
+Steps 1-3 use train and val only; step 4 quotes the single logged test run. Details: [`reports/b4/SELECTION.md`](reports/b4/SELECTION.md), [`reports/b4/ABLATION.md`](reports/b4/ABLATION.md), [`reports/b3-eda/SUMMARY.md`](reports/b3-eda/SUMMARY.md).
+
+1. **The jump comes from combining features, not from one feature.**
+   - Positive rate: train 0.046, val 0.044, test 0.046.
+   - PR-AUC on val: best single feature 0.344, logistic regression 0.938, LightGBM 0.989.
+   - No single behaviour separates the classes. A non-linear combination of spoof and wash traces does.
+2. **No dominant feature.**
+   - Top features by mean |SHAP| on val: 30-min pair dependence (0.72), cancels per order over 30 min (0.71), most orders in one minute (0.66), maker share of volume (0.55), share of orders behind the best price (0.51).
+   - Median resting time ranks 14th (0.28); it is not dominant.
+   - Ablation (the same LightGBM configuration refit on train, scored on val):
+
+     | Features | Val PR-AUC |
+     |---|---|
+     | all 56 | 0.989 |
+     | without the top 1 | 0.978 |
+     | without the top 3 | 0.970 |
+     | without the top 10 | 0.926 |
+
+     The signal is spread across many features.
+3. **Nothing leaks in.**
+   - **Ids and time of day:** models trained on only the account id, or only the window's position in the day, score at chance on val (ROC-AUC 0.525 and 0.520, PR-AUC 0.048 against a positive rate of 0.044).
+   - **Labels and simulator internals:** features are computed only from engine-events. A test checks that `features.py` imports nothing but the standard library and `marketcore`, and that the detector package never imports the simulator. Account id, `clientOrderId`, `orderId` and `sequence` are not features.
+   - **Future events:** a window uses its own events, the trailing 30 minutes, and at most 5 s past its end (the price-impact horizon). Its row is emitted when the first event at or after end + 5 s arrives, *before* that event is applied. A test replaces everything from that point on and gets identical rows. The live detector raises the alert at that same moment, so the features are causal.
+   - **Splits:** train, val and test are separate simulated days with separate symbols and books. Nothing crosses days.
+4. **At the chosen threshold on test** (val-chosen, run 1): precision **0.959**, recall 0.916, **173 alerts/day** against 181 positive windows/day.
+
+The real reason the scores are high is the data: the simulated manipulation is regular. Spoof orders are 3-6× their level and are cancelled right after the genuine leg fills; wash legs are placed inside the spread and taken by a ring partner. The scores measure how well the detector finds the B1 behaviours *as simulated*. The informative numbers are the unseen-variant recalls above, above all hidden wash rings at 0.59.
+
 #### Known limitations
 
 - **The detector's state is in memory.** After a restart it starts over from the end of the stream (or with `--from-beginning`, from the start), so windows that were open at the restart are scored on partial data.

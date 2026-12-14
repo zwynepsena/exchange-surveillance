@@ -25,6 +25,7 @@ def main(argv=None) -> int:
     b.add_argument("--windows", default="60,300,1800", help="window sizes in seconds")
     sub.add_parser("eda", help="B3 exploratory analysis (train/val only)")
     sub.add_parser("select", help="B4 model selection on val; freezes the chosen model")
+    sub.add_parser("ablation", help="B4: val PR-AUC without the top features (train/val only)")
     ev = sub.add_parser("evaluate", help="B4: the frozen model on val; on test only with --evaluate-test")
     ev.add_argument("--evaluate-test", action="store_true",
                     help="score the TEST split with the frozen selection and append the run to the test log")
@@ -47,6 +48,9 @@ def main(argv=None) -> int:
     elif args.cmd == "select":
         from . import b4
         print(b4.select())
+    elif args.cmd == "ablation":
+        from . import b4
+        print(b4.ablation())
     elif args.cmd == "evaluate":
         from . import b4, models
         try:

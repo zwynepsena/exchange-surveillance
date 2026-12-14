@@ -231,3 +231,36 @@ def test_every_test_evaluation_is_appended_to_the_log(tmp_path, monkeypatch):
     assert all(r["model_sha256_16"] == json.loads(models.FROZEN_META.read_text())["sha256_16"] for r in runs)
     assert all({"timestamp", "git", "metrics", "threshold"} <= set(r) for r in runs)
     assert "run 2" in (tmp_path / "reports" / "TEST_RESULTS.md").read_text()
+
+
+# ---------------------------------------------------------------------- no labels, no simulator, no future
+
+def test_feature_code_reads_nothing_but_events():
+    """features.py may import only the standard library and marketcore: no labels, no data files, no simulator."""
+    tree = ast.parse((ROOT / "surveillance" / "features.py").read_text())
+    mods = {n.module.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
+    mods |= {a.name.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
+    assert mods <= {"__future__", "math", "collections", "dataclasses", "marketcore"}, mods
+
+
+def test_window_rows_use_no_event_after_the_window_closes(short_day):
+    """A window's row is emitted when the first event at or after window end + IMPACT_MS arrives, BEFORE that event
+    is applied, and equals the row from the full stream. Replacing everything from that event on changes nothing."""
+    events = run_day(short_day, LocalGateway(short_day["symbol"])).events
+    full = {(r["account_id"], r["window_start"]): r for r in build_features(events)}
+    windows = sorted({r["window_start"] for r in full.values()})
+    for ws in windows[:3]:
+        cut = next(i for i, e in enumerate(events) if e["timestamp"] >= ws + WINDOW_MS + IMPACT_MS)
+        b = FeatureBuilder(short_day["symbol"])
+        for e in events[:cut]:
+            b.feed(e)
+        fake = {"type": "OrderRejected", "symbol": short_day["symbol"], "timestamp": events[cut]["timestamp"],
+                "accountId": -1}
+        emitted = [r for r in b.feed(fake) if r["window_start"] == ws]
+        assert emitted, ws
+        for r in emitted:
+            expected = full[(r["account_id"], ws)]
+            assert r.keys() == expected.keys()
+            for k in r:
+                same = (r[k] == expected[k]) or (isinstance(r[k], float) and math.isnan(r[k]) and math.isnan(expected[k]))
+                assert same, (ws, r["account_id"], k, r[k], expected[k])

@@ -106,30 +106,30 @@
 - [x] Wash trading, spoofing, layering, pump & dump: tanımlar ve verideki izleri
 - [x] Kısa bir not yaz, README'nin bir bölümü olacak → [`docs/B1-MANIPULATION.md`](B1-MANIPULATION.md)
 
-### B2 — Simülasyon (1-1,5 hafta)
-- [ ] Python Kafka producer ile `orders`'a emir gönderen trader'lar
-- [ ] Normal trader'lar: piyasa yapıcı, gürültü trader'ı, momentum trader'ı, büyük yatırımcı
-- [ ] Manipülatörler: wash trading halkası, spoofer, (opsiyonel) pump & dump grubu
-- [ ] Gerçek etiketler (ground truth) ayrı bir dosyaya kaydedilir, Kafka'ya **gitmez**
-- [ ] Seed ile tekrarlanabilir senaryolar; eğitim, doğrulama ve test için ayrı "günler"
+### B2 — Simülasyon (1-1,5 hafta) ✅
+- [x] Python Kafka producer ile `orders`'a emir gönderen trader'lar
+- [x] Normal trader'lar: piyasa yapıcı, gürültü trader'ı, momentum trader'ı, büyük yatırımcı
+- [x] Manipülatörler: wash trading halkası, spoofer (pump & dump yapılmadı)
+- [x] Gerçek etiketler (ground truth) ayrı bir dosyaya kaydedilir, Kafka'ya **gitmez**
+- [x] Seed ile tekrarlanabilir senaryolar; eğitim, doğrulama ve test için ayrı "günler"
 
-### B3 — Veri hazırlama + keşifsel analiz (EDA) (1 hafta)
-- [ ] Python consumer: `engine-events`'i okuyup Parquet dosyalarına yazar
-- [ ] EDA notebook'u: manipülatörlerle normal trader'ların davranış farkı (grafiklerle)
-- [ ] Özellikler (hesap × zaman penceresi): iptal oranı, emrin defterde kalma süresi, emir büyüklüğü oranı, karşı taraf yoğunluğu, net pozisyon / hacim oranı, işlemden önce ve sonra fiyat hareketi
-- [ ] Kural tabanlı baseline
+### B3 — Veri hazırlama + keşifsel analiz (EDA) (1 hafta) ✅
+- [x] Python consumer: `engine-events`'i okuyup Parquet dosyalarına yazar
+- [x] EDA notebook'u: manipülatörlerle normal trader'ların davranış farkı (grafiklerle) → `reports/b3-eda/`
+- [x] Özellikler (hesap × zaman penceresi): iptal oranı, emrin defterde kalma süresi, emir büyüklüğü oranı, karşı taraf yoğunluğu, net pozisyon / hacim oranı, işlemden önce ve sonra fiyat hareketi
+- [x] Kural tabanlı baseline
 
-### B4 — Modelleme (1-1,5 hafta)
-- [ ] LightGBM (denetimli) ve Isolation Forest (denetimsiz) karşılaştırması
-- [ ] (Opsiyonel) Graf özellikleri: hesaplar düğüm, işlemler kenar. Wash trading halkalarını yakalamak için.
-- [ ] Değerlendirme: PR-AUC, manipülasyon türüne göre recall, "günde kaç alarm çıkıyor"
-- [ ] Hata analizi: özellikle yanlışlıkla işaretlenen piyasa yapıcılar
-- [ ] **Genelleme testi:** eğitimde hiç görülmemiş manipülatör parametreleriyle test
+### B4 — Modelleme (1-1,5 hafta) ✅
+- [x] LightGBM (denetimli) ve Isolation Forest (denetimsiz) karşılaştırması
+- [x] (Opsiyonel, kısmen: pair dependence) Graf özellikleri: hesaplar düğüm, işlemler kenar. Wash trading halkalarını yakalamak için.
+- [x] Değerlendirme: PR-AUC, manipülasyon türüne göre recall, "günde kaç alarm çıkıyor"
+- [x] Hata analizi: özellikle yanlışlıkla işaretlenen piyasa yapıcılar
+- [x] **Genelleme testi:** eğitimde hiç görülmemiş manipülatör parametreleriyle test
 
-### B5 — Gerçek zamanlı tespit + açıklama + panel (1 hafta)
-- [ ] Eğitilmiş modelin canlı akışta çalışması: consumer pencereyi kapatınca modeli çalıştırır, alarmı `alerts` topic'ine yazar
-- [ ] SHAP + insanın okuyabileceği gerekçe ("Bu hesap 5 dakikada 40 emir koyup %95'ini iptal etti…")
-- [ ] Streamlit paneli: canlı fiyat, alarmlar, açıklamalar
+### B5 — Gerçek zamanlı tespit + açıklama + panel (1 hafta) ✅
+- [x] Eğitilmiş modelin canlı akışta çalışması: consumer pencereyi kapatınca modeli çalıştırır, alarmı `alerts` topic'ine yazar
+- [x] SHAP + insanın okuyabileceği gerekçe ("Bu hesap 5 dakikada 40 emir koyup %95'ini iptal etti…")
+- [x] Streamlit paneli: canlı fiyat, alarmlar, açıklamalar
 
 ---
 

@@ -1,5 +1,7 @@
 # B4 — test results (days 26-30)
 
+> Note: the explanation sentences under "Example alerts" read "Flagged because it 46% of…": a wording bug, fixed in code ("Flagged because: …"). This report was not regenerated, so that there is still a single logged test run.
+
 The frozen model (`LightGBM`, hash `d0bea019d2e3d857`) and its val threshold (0.5356) were scored on test. Baselines are
 refit exactly as in `SELECTION.md` and use their own val thresholds. This is run 1 in `test_runs.jsonl`.
 

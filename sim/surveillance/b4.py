@@ -231,3 +231,42 @@ Figures: `pr_curves_test.png`, `shap_test.png`.
 """
     (REPORTS / "TEST_RESULTS.md").write_text(text)
     return REPORTS / "TEST_RESULTS.md"
+
+
+def ablation(root: Path = dataset.DATA) -> Path:
+    """Train/val only: the frozen LightGBM configuration refit without its strongest features (ranked by mean |SHAP|
+    on val), to show the score does not hang on one feature. No hyperparameter search, no test data."""
+    from lightgbm import LGBMClassifier
+    from sklearn.metrics import average_precision_score
+
+    frozen, meta = models.load_verified()
+    df = dataset.load(root, splits=("train", "val"))
+    tr, va = df[df["split"] == "train"], df[df["split"] == "val"]
+    X, y = dataset.xy(tr)
+    Xv, yv = dataset.xy(va)
+    params = frozen["scorer"].model.get_params()
+    imp = explain.global_importance(frozen["scorer"].model, Xv, REPORTS / "shap_val.png")
+    gain = pd.Series(frozen["scorer"].model.booster_.feature_importance("gain"), index=X.columns)
+    ranked = imp["feature"].tolist()
+
+    rows = []
+    for name, drop in [("all features", []), ("without top 1", ranked[:1]), ("without top 3", ranked[:3]),
+                       ("without top 5", ranked[:5]), ("without top 10", ranked[:10])]:
+        keep = [c for c in X.columns if c not in drop]
+        m = LGBMClassifier(**params).fit(X[keep], y)
+        rows.append({"model": name, "dropped": ", ".join(drop) or "-", "features": len(keep),
+                     "val_pr_auc": average_precision_score(yv, m.predict_proba(Xv[keep])[:, 1])})
+    top = imp.head(10).assign(gain_share=lambda d: d["feature"].map(gain / gain.sum()))
+    text = f"""# B4 — ablation on val (train/val only)
+
+The frozen LightGBM configuration ({json.dumps(meta['params'])}) refit on train without its strongest features,
+ranked by mean |SHAP| on val. PR-AUC on val; positive rate {yv.mean():.3f}.
+
+{md_table(pd.DataFrame(rows))}
+
+## Top 10 features (mean |SHAP| on val, and share of total split gain)
+
+{md_table(top)}
+"""
+    (REPORTS / "ABLATION.md").write_text(text)
+    return REPORTS / "ABLATION.md"
