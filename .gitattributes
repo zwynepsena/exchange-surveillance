@@ -1,0 +1,8 @@
+# GitHub Linguist: reports and docs are documentation; benchmark output, the test-run log and the lock file are
+# generated. Source code (src/, sim/, scripts/) is left as is.
+docs/**                      linguist-documentation
+reports/**                   linguist-documentation
+reports/d/plugged/**         linguist-generated
+reports/d/battery-lpm/**     linguist-generated
+reports/b4/test_runs.jsonl   linguist-generated
+sim/uv.lock                  linguist-generated
