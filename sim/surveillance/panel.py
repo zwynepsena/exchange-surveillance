@@ -99,13 +99,19 @@ class _LiveFeed:
     """Background Kafka reader: keeps recent trades and alerts in memory for the page to draw."""
 
     def __init__(self, bootstrap: str):
-        from confluent_kafka import Consumer
+        from confluent_kafka import Consumer, TopicPartition
         self.trades: dict[str, deque] = {}
         self.alerts: deque = deque(maxlen=2000)
         self.lock = threading.Lock()
+        # direct assignment, no consumer group (see live.run): start at the current end of both topics
         self._consumer = Consumer({"bootstrap.servers": bootstrap, "group.id": f"panel-{uuid.uuid4().hex[:8]}",
-                                   "auto.offset.reset": "latest", "enable.auto.commit": False})
-        self._consumer.subscribe([live.EVENTS_TOPIC, live.ALERTS_TOPIC])
+                                   "enable.auto.commit": False})
+        assignment = []
+        for topic in (live.EVENTS_TOPIC, live.ALERTS_TOPIC):
+            for p in self._consumer.list_topics(topic, timeout=10).topics[topic].partitions:
+                _, high = self._consumer.get_watermark_offsets(TopicPartition(topic, p), timeout=10)
+                assignment.append(TopicPartition(topic, p, high))
+        self._consumer.assign(assignment)
         threading.Thread(target=self._loop, daemon=True).start()
 
     def _loop(self) -> None:

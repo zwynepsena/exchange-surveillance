@@ -99,14 +99,20 @@ def score_events(events, frozen: dict | None = None) -> list[dict]:
 def run(bootstrap: str = "localhost:9092", group: str = "surveillance", symbol_prefix: str = "",
         from_beginning: bool = False, idle_close_s: float = 10.0) -> None:
     """Live loop. A symbol with no events for idle_close_s seconds has its open windows closed and scored."""
-    from confluent_kafka import Consumer, Producer
+    from confluent_kafka import OFFSET_BEGINNING, Consumer, Producer, TopicPartition
 
     detector = Detector(symbol_prefix=symbol_prefix)
-    consumer = Consumer({"bootstrap.servers": bootstrap, "group.id": group,
-                         "auto.offset.reset": "earliest" if from_beginning else "latest",
-                         "enable.auto.commit": True})
+    # No consumer-group membership: partitions are assigned directly and nothing is committed. A group join made
+    # the broker's group coordinator spin (JoinGroup timeouts, ~90 % broker CPU) and slowed the engine's commits.
+    # The detector keeps its window state in memory anyway, so a restart starts over (from the end, or the start).
+    consumer = Consumer({"bootstrap.servers": bootstrap, "group.id": group, "enable.auto.commit": False})
+    parts = consumer.list_topics(EVENTS_TOPIC, timeout=10).topics[EVENTS_TOPIC].partitions
+    assignment = []
+    for p in parts:
+        _, high = consumer.get_watermark_offsets(TopicPartition(EVENTS_TOPIC, p), timeout=10)
+        assignment.append(TopicPartition(EVENTS_TOPIC, p, OFFSET_BEGINNING if from_beginning else high))
+    consumer.assign(assignment)
     producer = Producer({"bootstrap.servers": bootstrap, "enable.idempotence": True, "acks": "all"})
-    consumer.subscribe([EVENTS_TOPIC])
     stop = False
 
     def _stop(*_):
