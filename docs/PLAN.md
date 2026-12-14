@@ -135,8 +135,8 @@
 
 ## Bölüm D — Zaman kalırsa (performans)
 - [ ] Snapshot: replay süresi uzarsa defterin durumu ve son offset periyodik olarak yazılır, açılışta oradan devam edilir
-- [ ] `ArrayOrderBook` (dizi tabanlı) + aynı 42 test
-- [ ] JMH benchmark: iki defterin karşılaştırması, p50/p99
+- [x] `ArrayOrderBook` (dizi tabanlı) + aynı sözleşme testleri + diferansiyel test; `ORDER_BOOK` ile seçilir, varsayılan TreeMap
+- [x] JMH benchmark: iki defterin karşılaştırması, p50/p99 (`reports/d/BENCHMARK.md`)
 - [ ] LMAX Disruptor
 
 > Bu bölüm CV'yi güçlendirir ama başvuru için şart değil. Önce A → K → B bitsin.

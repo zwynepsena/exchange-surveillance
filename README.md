@@ -85,7 +85,7 @@ mvn test                             # unit tests (no Docker needed)
 mvn verify                           # + integration tests against real Kafka (Testcontainers)
 
 # 3. Run the engine against local Kafka (Ctrl+C stops it cleanly)
-mvn -q compile exec:exec             # env: KAFKA_BOOTSTRAP (localhost:9092), one process handles every symbol
+mvn -q compile exec:exec             # env: KAFKA_BOOTSTRAP (localhost:9092), ORDER_BOOK (treemap | array)
 ```
 
 To send an order by hand:
@@ -278,12 +278,13 @@ The full decision log, with the discussion behind each decision, is in [`docs/PL
 
 ## Testing strategy
 
-`mvn verify` runs **93 unit tests and 5 integration tests** (about 40 seconds).
+`mvn verify` runs **217 unit tests and 5 integration tests** (about a minute).
 
 | Layer | What it covers |
 |---|---|
 | **Contract tests** (`OrderBookContractTest`, `MatchingEngineContractTest`) | Abstract test classes: every `OrderBook` implementation must pass the same suite. They check behaviour and **exact event sequences**: price-time priority, partial fills, market orders, cancels, validation, self-trade prevention, `clientOrderId` duplicates. |
 | **Randomized invariant tests** (`RandomizedEngineContractTest`) | 5 seeds × 5,000 random commands, including invalid orders and duplicate resends. After **every** step: the book never crosses, each trade is at the maker's price and within the taker's limit, no self-trades, at most one acceptance per (account, `clientOrderId`), and quantity is conserved (`original = filled + cancelled + resting`). |
+| **Differential test** (`OrderBookDifferentialTest`) | 5 seeds × 30,000 commands, including near, far and extreme prices, through `TreeMapOrderBook` and `ArrayOrderBook` (default window, and a 4-slot window that keeps growing and re-centring). Every event and the book contents must be identical. The contract and randomized suites also run against both array configurations. |
 | **Codec tests** (`JsonCodecTest`) | Exact JSON output, and rejection of every malformed input: non-integer prices, a missing or invalid `clientOrderId`, an unknown version or type. |
 | **Consumer tests with mocks** (`KafkaCommandConsumerTest`) | Commit only after flush, no commit when a send fails, poison messages skipped, replay without republishing, offsets never moving backwards during replay, duplicates still rejected after a restart. |
 | **Integration tests on real Kafka** (Testcontainers) | `KafkaPipelineIT`: end to end, from commands to events. `KafkaCrashRecoveryIT`: 600 random commands; the engine is killed at a random point, either after a commit or between flush and commit, then restarted. The recovered book must match a reference engine that never crashed, and the event stream must be identical, or repeat exactly the uncommitted batch. |
@@ -299,6 +300,6 @@ The full decision log, with the discussion behind each decision, is in [`docs/PL
 | **A**: matching engine | Order book, matching, validation, time and symbol on events, self-trade prevention, idempotency | ✅ done |
 | **K**: Kafka integration | Local Kafka, JSON codec, publisher and consumer, replay-based crash recovery | ✅ done |
 | **B**: market surveillance | **B1** manipulation types and their data traces ✅ · **B2** labelled market simulator ✅ · **B3** feature engineering and EDA ✅ · **B4** LightGBM vs. Isolation Forest, error analysis on market makers ✅ · **B5** real-time scoring, SHAP explanations, Streamlit panel ✅ | ✅ done |
-| **D**: performance (optional) | Array-based order book behind the same contract tests, JMH benchmarks, snapshots | later |
+| **D**: performance | `ArrayOrderBook` behind the same contract tests plus a differential test ✅ · JMH benchmark ([`reports/d/BENCHMARK.md`](reports/d/BENCHMARK.md)): ×1.45–1.50 commands/s in the engine, no measurable change through Kafka ✅ · selectable with `ORDER_BOOK`, TreeMap stays the default ✅ · snapshots | in progress |
 
 For part B in detail, see the domain notes in [`docs/B1-MANIPULATION.md`](docs/B1-MANIPULATION.md), the simulation design in [`docs/SIMULATION.md`](docs/SIMULATION.md) and the detection plan in [`docs/B3-PLAN.md`](docs/B3-PLAN.md). The planning doc [`docs/PLAN.md`](docs/PLAN.md) (part B section) is in Turkish.

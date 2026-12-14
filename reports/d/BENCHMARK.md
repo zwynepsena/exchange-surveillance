@@ -1,6 +1,6 @@
 # Part D: order book benchmark
 
-**Result.** `ArrayOrderBook` processes **1.45× (replay) to 1.50× (synthetic)** as many commands per second as `TreeMapOrderBook`. It roughly halves median latency, allocates about half as much per command, and produces exactly the same events. The gain is end to end through `MatchingEngine`, without Kafka or JSON. Inside a Kafka deployment it would be much smaller (see "What this means for the engine").
+**Result.** `ArrayOrderBook` processes **1.45× (replay) to 1.50× (synthetic)** as many commands per second as `TreeMapOrderBook`. It roughly halves median latency, allocates about half as much per command, and produces exactly the same events. The gain is measured through `MatchingEngine` without Kafka or JSON. Through the real Kafka path, replaying the 1.5M-command journal, the two books cannot be told apart: Kafka and JSON cost 3–5 µs per command (see "What this means for the engine").
 
 ## Setup
 
@@ -105,7 +105,16 @@ The matching loop asks the book three things on every iteration: `isEmpty(opposi
 
 ## 4. What this means for the engine
 
-- **No behaviour change.** Both books produce identical event streams: `OrderBookDifferentialTest` covers 5 seeds × 30,000 commands, and both books reproduce the replayed days' event and trade counts. Switching books cannot change the dataset.
-- **The book is probably not the bottleneck in the Kafka path.** In `EngineApp` every command is also JSON-decoded, and its events are JSON-encoded and produced to Kafka. That path was **not measured here**. My estimate is a few microseconds per command, against the 100–160 ns the engine spends here. If that holds, a switch would make the matching step faster without making the Kafka pipeline noticeably faster. Measuring the full loop would be the next benchmark if that matters for the decision.
+- **No behaviour change.** Both books produce identical event streams: `OrderBookDifferentialTest` covers 5 seeds × 30,000 commands, and both books reproduce the replayed days' event and trade counts. With `ORDER_BOOK=array`, `EngineApp` replayed the whole journal and passed the Python Kafka tests, which compare live engine output with the reference engine. Switching books cannot change the dataset.
+- **The book is not the bottleneck in the Kafka path (measured).** I timed the engine's full journal replay at start-up: 1,537,821 commands read from Kafka, JSON-decoded and matched (events are not published during replay). Four runs, alternating books:
+
+  | run | book | time | commands/s |
+  |---|---|---|---|
+  | 1 | treemap | 6.34 s | 242 k |
+  | 2 | array | 8.25 s | 186 k |
+  | 3 | treemap | 5.68 s | 271 k |
+  | 4 | array | 5.01 s | 307 k |
+
+  That is 3–5 µs per command, against 0.1–0.16 µs for the engine itself, and the run-to-run spread is bigger than any book difference. Today, in `EngineApp`, a switch would not make the system measurably faster: Kafka reads and JSON decoding dominate.
 - **Where it would matter.** At higher volumes (deeper books, more symbols per process) or with a faster transport, the array book's lower allocation and flatter tail would count for more.
 - **Numbers are from battery with Low Power Mode.** A plugged-in rerun would raise both books' absolute numbers. The comparison was interleaved under identical conditions, so I expect the ratios to hold, but they have not been re-measured plugged in.

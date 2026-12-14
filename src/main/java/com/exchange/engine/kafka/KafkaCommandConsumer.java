@@ -1,6 +1,7 @@
 package com.exchange.engine.kafka;
 
 import com.exchange.engine.MatchingEngine;
+import com.exchange.engine.book.OrderBook;
 import com.exchange.engine.book.TreeMapOrderBook;
 import com.exchange.engine.command.CancelCommand;
 import com.exchange.engine.command.NewOrderCommand;
@@ -19,13 +20,15 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 
 /**
  * The loop that reads the "orders" topic and feeds commands to the engines. Runs on a SINGLE THREAD
  * (PLAN.md, decision 4): the engine is not thread-safe and does not need to be.
  *
  * MULTIPLE SYMBOLS (B2, SIMULATION.md §4): every symbol has its own MatchingEngine and book, created when the
- * symbol's first command arrives. Each engine sees only its own symbol's commands, in arrival order (with
+ * symbol's first command arrives. Which OrderBook implementation is used is the caller's choice (EngineApp: the
+ * ORDER_BOOK environment variable); all implementations produce identical events. Each engine sees only its own symbol's commands, in arrival order (with
  * key = symbol, all commands of a symbol are on the same partition), so determinism is preserved.
  *
  * SYMBOL ↔ PARTITION: determinism relies on all commands of a symbol arriving, in order, from ONE partition
@@ -65,6 +68,7 @@ public final class KafkaCommandConsumer implements Runnable {
     private final KafkaEventPublisher publisher;
     private final JsonCodec codec;
     private final Predicate<String> acceptsSymbol;
+    private final Supplier<OrderBook> books;
 
     /** symbol → engine. Only get/computeIfAbsent; no decision is ever made by iterating over it (determinism). */
     private final Map<String, MatchingEngine> engines = new HashMap<>();
@@ -79,9 +83,15 @@ public final class KafkaCommandConsumer implements Runnable {
     private long skipped;
     private long replayed;
 
-    /** Handles every symbol. */
+    /** Handles every symbol, with TreeMapOrderBook. */
     public KafkaCommandConsumer(Consumer<String, String> consumer, KafkaEventPublisher publisher, JsonCodec codec) {
-        this(consumer, publisher, codec, symbol -> true);
+        this(consumer, publisher, codec, TreeMapOrderBook::new);
+    }
+
+    /** Handles every symbol; each symbol's book comes from `books`. */
+    public KafkaCommandConsumer(Consumer<String, String> consumer, KafkaEventPublisher publisher, JsonCodec codec,
+                                Supplier<OrderBook> books) {
+        this(consumer, publisher, codec, symbol -> true, books);
     }
 
     /**
@@ -92,10 +102,16 @@ public final class KafkaCommandConsumer implements Runnable {
      */
     KafkaCommandConsumer(Consumer<String, String> consumer, KafkaEventPublisher publisher, JsonCodec codec,
                                 Predicate<String> acceptsSymbol) {
+        this(consumer, publisher, codec, acceptsSymbol, TreeMapOrderBook::new);
+    }
+
+    private KafkaCommandConsumer(Consumer<String, String> consumer, KafkaEventPublisher publisher, JsonCodec codec,
+                                 Predicate<String> acceptsSymbol, Supplier<OrderBook> books) {
         this.consumer = consumer;
         this.publisher = publisher;
         this.codec = codec;
         this.acceptsSymbol = acceptsSymbol;
+        this.books = books;
     }
 
     /** The symbol's engine; null if no command has arrived for that symbol yet. */
@@ -240,7 +256,7 @@ public final class KafkaCommandConsumer implements Runnable {
         }
         checkPartition(inbound.symbol(), record);
         MatchingEngine engine = engines.computeIfAbsent(inbound.symbol(),
-                symbol -> new MatchingEngine(symbol, new TreeMapOrderBook(), publisher));
+                symbol -> new MatchingEngine(symbol, books.get(), publisher));
         switch (inbound.command()) {
             case NewOrderCommand c -> engine.submit(c);
             case CancelCommand c -> engine.cancel(c);

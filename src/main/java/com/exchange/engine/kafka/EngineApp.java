@@ -1,5 +1,7 @@
 package com.exchange.engine.kafka;
 
+import com.exchange.engine.book.OrderBook;
+import com.exchange.engine.book.OrderBooks;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
 import org.apache.kafka.clients.producer.KafkaProducer;
@@ -10,6 +12,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.Properties;
+import java.util.function.Supplier;
 
 /**
  * Runs the engine connected to Kafka. One process = one thread; every symbol has its own engine and book.
@@ -23,6 +26,8 @@ import java.util.Properties;
  *
  * Settings (environment variables):
  *   KAFKA_BOOTSTRAP : default localhost:9092
+ *   ORDER_BOOK      : treemap (default) or array. Both books produce identical events (part D,
+ *                     reports/d/BENCHMARK.md), so switching never changes the output or the replay.
  *
  * Restarts are safe (K3): on every start the engine replays "orders" from the beginning, the book returns exactly
  * to its state before shutdown, and events published earlier are not written again (see KafkaCommandConsumer).
@@ -36,9 +41,10 @@ public final class EngineApp {
 
     public static void main(String[] args) throws InterruptedException {
         String bootstrap = System.getenv().getOrDefault("KAFKA_BOOTSTRAP", "localhost:9092");
+        String bookName = OrderBooks.canonicalName(System.getenv(OrderBooks.ENV_VAR));   // refuses unknown names
         KafkaProducer<String, String> producer = new KafkaProducer<>(producerProps(bootstrap));
         KafkaConsumer<String, String> consumer = new KafkaConsumer<>(consumerProps(bootstrap));
-        KafkaCommandConsumer loop = newLoop(consumer, producer);
+        KafkaCommandConsumer loop = newLoop(consumer, producer, OrderBooks.named(bookName));
 
         Thread mainThread = Thread.currentThread();
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
@@ -53,7 +59,8 @@ public final class EngineApp {
 
         try {
             loop.prepare();
-            log.info("Engine running: kafka={}, {} → {}", bootstrap, Topics.ORDERS, Topics.ENGINE_EVENTS);
+            log.info("Engine running: kafka={}, {} → {}, book={}", bootstrap, Topics.ORDERS, Topics.ENGINE_EVENTS,
+                    bookName);
             loop.run();
         } finally {
             consumer.close();
@@ -62,12 +69,19 @@ public final class EngineApp {
         }
     }
 
-    /** The production loop: no filter, every symbol. */
+    /** The production loop: no filter, every symbol, the default book. */
     static KafkaCommandConsumer newLoop(org.apache.kafka.clients.consumer.Consumer<String, String> consumer,
                                         org.apache.kafka.clients.producer.Producer<String, String> producer) {
+        return newLoop(consumer, producer, OrderBooks.named(null));
+    }
+
+    /** The production loop: no filter, every symbol, books from `books`. */
+    static KafkaCommandConsumer newLoop(org.apache.kafka.clients.consumer.Consumer<String, String> consumer,
+                                        org.apache.kafka.clients.producer.Producer<String, String> producer,
+                                        Supplier<OrderBook> books) {
         JsonCodec codec = new JsonCodec();
         KafkaEventPublisher publisher = new KafkaEventPublisher(producer, codec, Topics.ENGINE_EVENTS);
-        return new KafkaCommandConsumer(consumer, publisher, codec);
+        return new KafkaCommandConsumer(consumer, publisher, codec, books);
     }
 
     static final String GROUP_ID = "matching-engine";

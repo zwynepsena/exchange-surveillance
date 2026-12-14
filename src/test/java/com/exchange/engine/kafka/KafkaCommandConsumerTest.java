@@ -252,6 +252,32 @@ class KafkaCommandConsumerTest {
     }
 
     @Test
+    @DisplayName("ORDER_BOOK=array: the production loop uses ArrayOrderBook and publishes exactly the same events")
+    void arrayBookPublishesTheSameEvents() {
+        List<EngineCommand> cmds = List.of(
+                NewOrderCommand.limit(1, 1, "a", SELL, 100, 10),
+                NewOrderCommand.limit(2, 2, "b", SELL, 101, 5),
+                NewOrderCommand.limit(3, 3, "c", BUY, 101, 12),       // sweeps two levels
+                NewOrderCommand.limit(4, 2, "b", BUY, 90, 1),         // duplicate clientOrderId
+                NewOrderCommand.market(5, 2, "d", BUY, 50),           // self-trade prevention against its own ask
+                new CancelCommand(6, 2),
+                new CancelCommand(7, 42));
+        Map<String, List<String>> published = new HashMap<>();
+        for (String book : List.of("treemap", "array")) {
+            setUp();
+            loop = EngineApp.newLoop(consumer, producer, com.exchange.engine.book.OrderBooks.named(book));
+            loop.prepare();
+            cmds.forEach(c -> send(SYM, c));
+            loop.pollOnce(Duration.ZERO);
+            assertEquals(book.equals("array") ? "ArrayOrderBook" : "TreeMapOrderBook",
+                    engine().book().getClass().getSimpleName());
+            published.put(book, producer.history().stream().map(ProducerRecord::value).toList());
+        }
+        assertFalse(published.get("treemap").isEmpty());
+        assertEquals(published.get("treemap"), published.get("array"));
+    }
+
+    @Test
     @DisplayName("CRITICAL: if the same symbol shows up on a second partition, the loop stops without committing")
     void symbolOnSecondPartitionStops() {
         sendTo(0, SYM, NewOrderCommand.limit(1, 1, "a", SELL, 100, 10));
