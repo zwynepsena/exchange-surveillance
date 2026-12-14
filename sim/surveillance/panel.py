@@ -89,7 +89,7 @@ def replay_page() -> None:
     if show_truth and len(df):
         c3.metric("alerts on a real episode", int((df["truth"] != "normal (false positive)").sum()))
     cols = ["window", "account", "score", "summary"] + (["truth"] if show_truth and len(df) else [])
-    st.dataframe(df[cols] if len(df) else df, hide_index=True, use_container_width=True)
+    st.dataframe(df[cols] if len(df) else df, hide_index=True, width="stretch")
     _show_alert_details(df)
 
 
@@ -152,7 +152,7 @@ def live_page() -> None:
         df = _alerts_table([a for a in alerts if a["symbol"] == sym])
         st.metric("alerts", len(df))
         st.dataframe(df[["window", "account", "score", "summary"]] if len(df) else df, hide_index=True,
-                     use_container_width=True)
+                     width="stretch")
         if len(df):
             _show_alert_details(df, limit=10)
     _draw()

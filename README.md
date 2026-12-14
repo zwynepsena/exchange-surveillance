@@ -1,13 +1,13 @@
 # Matching Engine + Kafka + Market Surveillance
 
-A price-time priority **order matching engine** in Java, connected to **Kafka** as an event-sourced system. Next comes a **market-surveillance** module in Python that detects manipulation (wash trading, spoofing, layering) in the engine's output.
+A price-time priority **order matching engine** in Java, connected to **Kafka** as an event-sourced system, and a **market-surveillance** module in Python that detects manipulation (wash trading, spoofing, layering) in the engine's output, live, with a reason for every alert.
 
 The project shows two things side by side:
 
 1. **Engineering:** a deterministic, well-tested matching engine. Kafka is its command journal, and the engine survives crashes by replaying that journal.
-2. **Data science** (in progress): a simulator produces labelled market activity, and a detection model learns to separate manipulators from legitimate traders who look like them, such as market makers.
+2. **Data science:** a simulator produces labelled market activity, and a detection model learns to separate manipulators from legitimate traders who look like them, such as market makers.
 
-**Status:** the engine (part A) and the Kafka integration (part K) are complete. Surveillance (part B) is next; see the [Roadmap](#roadmap).
+**Status:** the engine (part A), the Kafka integration (part K) and surveillance (part B) are complete; see the [results](#results-test-days-first-logged-run) and the [Roadmap](#roadmap).
 
 ---
 
@@ -38,7 +38,7 @@ The project shows two things side by side:
                └────────────┬───────────────┘    rested / cancelled
                             ▼
  ┌──────────────────── Python (part B) ────────────────────┐
- │  Surveillance: features → rules + ML → alerts → panel   │
+ │  Surveillance: features → LightGBM → alerts (+ reasons) │ ──► Kafka topic: alerts ──► Streamlit panel
  └─────────────────────────────────────────────────────────┘
 ```
 
@@ -54,11 +54,20 @@ src/main/java/com/exchange/engine/
 ├── command/                     NewOrderCommand, CancelCommand (sealed EngineCommand)
 ├── event/                       OrderAccepted, TradeExecuted, ... (sealed EngineEvent)
 └── kafka/                       JsonCodec, KafkaCommandConsumer, KafkaEventPublisher, EngineApp
+sim/                             one uv project, three packages
+├── marketsim/                   B2: labelled market simulator (traders, lockstep driver, export)
+├── marketcore/                  shared: book view rebuilt from events, protocol constants, raw-data layout
+└── surveillance/                B3-B5: features, models, explanations, live detector, panel
+                                 (never imports marketsim; a test enforces it)
 docs/
 ├── PLAN.md                      full plan and decision log (Turkish, personal planning doc)
 ├── B1-MANIPULATION.md           manipulation types and their traces in our data
-└── SIMULATION.md                design of the labelled market simulation (B2)
-docker-compose.yml               local Kafka (KRaft) + topics + Kafka UI
+├── SIMULATION.md                design of the labelled market simulation (B2)
+└── B3-PLAN.md                   window labels, features, splits, test-set protocol (B3-B5)
+reports/
+├── b3-eda/                      EDA findings (SUMMARY.md) and figures
+└── b4/                          model selection (SELECTION.md), test results, test_runs.jsonl
+docker-compose.yml               local Kafka (KRaft) + topics (orders, engine-events, alerts) + Kafka UI
 ```
 
 ---
@@ -121,11 +130,69 @@ Output (all under `data/`):
 | `sim/labels/{accounts,episodes,orders_labels}/SIM-DNNN.parquet` | ground truth; join to events on `(symbol, accountId, clientOrderId)` |
 | `sim/days/SIM-DNNN/{config.yaml,report.yaml}` | the day's config (a day can be regenerated alone with `marketsim run <config.yaml>`) and its report |
 
-**Feature engineering (B3) reads only these files, never Kafka.** For fast parameter tuning without Kafka, `--engine local` runs the same simulation on a Python copy of the engine and writes to `data/local/`; that data is not used for training.
+**The detector (B3-B4) reads only these files, never Kafka.** For fast parameter tuning without Kafka, `--engine local` runs the same simulation on a Python copy of the engine and writes to `data/local/`; that data is not used for training.
 
 #### Why Kafka is pinned to 4.0.2
 
 The first full 30-day run (on Kafka 4.0.0) stopped during day 13. The broker's group coordinator hit [KAFKA-19888](https://issues.apache.org/jira/browse/KAFKA-19888): after the clock stepped backwards (common inside Docker's VM on a Mac), it tried to record a negative queue time in a metrics histogram and threw. From then on it answered every offset commit with an "unknown server error", and only a broker restart clears that state. The engine did what it is designed to do: it does not commit what it cannot confirm, so it stopped, and nothing was lost (a restart replays from the last commit). The half-generated day, however, had already used up its symbol in the journal. So we pinned the broker, in `docker-compose.yml` and in the Testcontainers ITs, to **4.0.2**, the smallest upgrade containing the fix (also in 4.1.2 and 4.2.0), and regenerated all 30 days from an empty journal. The engine's stop-on-commit-failure behaviour was deliberately left unchanged.
+
+### Market surveillance (B3-B5)
+
+The detector lives in [`sim/surveillance/`](sim/surveillance/). It reads only `data/raw` (engine-events) for features. The label files are read only for targets and evaluation. Design and protocol: [`docs/B3-PLAN.md`](docs/B3-PLAN.md).
+
+```bash
+cd sim
+uv run surveillance build                     # features + window labels → data/features/ (~1 min)
+uv run surveillance eda                       # B3: reports/b3-eda/ (train/val only)
+uv run surveillance select                    # B4: fit on train, choose on val, freeze model + threshold (~25 min)
+uv run surveillance evaluate                  # the frozen model on val (debugging)
+uv run surveillance evaluate --evaluate-test  # the test evaluation; appended to reports/b4/test_runs.jsonl
+uv run surveillance live --symbol-prefix LIVE-   # B5: engine-events → alerts topic, live
+uv run surveillance panel                     # B5: Streamlit panel (replay a day from files, or follow Kafka live)
+```
+
+For a live demo, run the engine and `surveillance live --symbol-prefix LIVE-`. Then simulate a day under an unused symbol into a separate data root, e.g. a copy of `data/sim/days/SIM-D021/config.yaml` with `symbol: LIVE-D021`: `uv run marketsim run <that config> --root ../data/live-demo`. Alerts appear on the `alerts` topic (and in the panel's Live mode) as each 5-minute window closes. They are identical to scoring the same day offline (checked: 47 of 47).
+
+- **Unit:** (account, 5-minute window). A window is positive if it overlaps one of the account's manipulation episodes. So a spoofer's genuine order, innocent on its own, falls inside a positive window.
+- **Features:** 56 per window, all from engine-events, computed by a streaming `FeatureBuilder` that the live detector reuses unchanged. They cover cancel behaviour, order lifetimes, size against the book, placement, side asymmetry, counterparties, round trips, and pair dependence (how much of a counterparty's own volume was with this account). Trailing 30-minute versions are included.
+- **Test-set protocol, enforced in code:**
+  - The data loader refuses test rows unless asked explicitly.
+  - `--evaluate-test` runs only for a frozen model whose SHA-256 still matches, and every run is appended to `reports/b4/test_runs.jsonl`.
+  - The test days' variant mix was fixed before any model existed (SIMULATION.md, decision 9).
+
+#### Results (test days, first logged run)
+
+Run 1 in [`reports/b4/test_runs.jsonl`](reports/b4/test_runs.jsonl): LightGBM `d0bea019d2e3d857` at commit `b33d380`, 2026-12-14. The model and threshold were chosen on val (days 21-25); test is days 26-30. Details: [`reports/b4/TEST_RESULTS.md`](reports/b4/TEST_RESULTS.md).
+
+| Model | PR-AUC | Precision | Recall | Alerts/day |
+|---|---|---|---|---|
+| **LightGBM** (val PR-AUC 0.989) | **0.978** | 0.959 | 0.916 | 173 (181 positive windows/day) |
+| Logistic regression | 0.892 | 0.869 | 0.787 | 164 |
+| Best single feature (largest order vs typical size) | 0.380 | 0.544 | 0.374 | 124 |
+| Isolation Forest (unsupervised) | 0.127 | 0.173 | 0.492 | 516 |
+| Hand-written rules from B1 | 0.053 | 0.098 | 0.146 | 271 |
+
+**Recall by variant on test, generalisation:** variants other than "seen" never appeared in train or val.
+
+| Spoofing | Recall | Wash trading | Recall |
+|---|---|---|---|
+| seen | 1.00 | seen | 0.94 |
+| thin (smaller spoof orders) | 0.96 | big ring (4 accounts) | 0.83 |
+| huge / short / long | 1.00 | **hidden** (trades more with outsiders) | **0.59** |
+| **layering** (2-4 levels, 5 accounts) | **1.00** | | |
+
+**Market makers**, the main look-alike, got **0 false alerts** on test (220 windows); 24 of the 35 test false positives were noise traders.
+
+**How to read these numbers:**
+- Spoofing in this simulator is blatant: spoof orders are 3-6× their price level, and order size alone nearly separates them.
+- Wash trading is the hard case. A ring that also trades with outsiders is caught in only 59 % of its windows.
+- Every alert carries its reasons, as SHAP values translated into sentences about measured behaviour. Example: "cancelled 96% of the quantity it placed over the last 30 min; its largest order was 56.0× the market's typical size".
+
+#### Known limitations
+
+- **The detector's state is in memory.** After a restart it starts over from the end of the stream (or with `--from-beginning`, from the start), so windows that were open at the restart are scored on partial data.
+- **No consumer group (by design).** The detector and the panel assign Kafka partitions directly. With a consumer group, the broker's group coordinator kept timing out on the detector's join and used ~90 % CPU. That slowed the engine's offset commits: a demo day took 18 min instead of 31 s. One detector process therefore handles all partitions; scaling out would mean assigning partition subsets explicitly.
+- **Simulated ground truth.** All results are on simulated data, and the simulator was built from the same B1 notes as the features. They show that the pipeline works and how it generalises to unseen variants, not how it would perform on a real exchange.
 
 ---
 
@@ -183,7 +250,7 @@ The full decision log, with the discussion behind each decision, is in [`docs/PL
 |---|---|---|
 | **A**: matching engine | Order book, matching, validation, time and symbol on events, self-trade prevention, idempotency | ✅ done |
 | **K**: Kafka integration | Local Kafka, JSON codec, publisher and consumer, replay-based crash recovery | ✅ done |
-| **B**: market surveillance | **B1** manipulation types and their data traces ✅ · **B2** labelled market simulator ✅ · **B3** feature engineering and EDA · **B4** LightGBM vs. Isolation Forest, graph features, error analysis on market makers · **B5** real-time scoring, SHAP explanations, Streamlit dashboard | in progress |
+| **B**: market surveillance | **B1** manipulation types and their data traces ✅ · **B2** labelled market simulator ✅ · **B3** feature engineering and EDA ✅ · **B4** LightGBM vs. Isolation Forest, error analysis on market makers ✅ · **B5** real-time scoring, SHAP explanations, Streamlit panel ✅ | ✅ done |
 | **D**: performance (optional) | Array-based order book behind the same contract tests, JMH benchmarks, snapshots | later |
 
-For part B in detail, see the domain notes in [`docs/B1-MANIPULATION.md`](docs/B1-MANIPULATION.md) and the simulation design in [`docs/SIMULATION.md`](docs/SIMULATION.md). The planning doc [`docs/PLAN.md`](docs/PLAN.md) (part B section) is in Turkish.
+For part B in detail, see the domain notes in [`docs/B1-MANIPULATION.md`](docs/B1-MANIPULATION.md), the simulation design in [`docs/SIMULATION.md`](docs/SIMULATION.md) and the detection plan in [`docs/B3-PLAN.md`](docs/B3-PLAN.md). The planning doc [`docs/PLAN.md`](docs/PLAN.md) (part B section) is in Turkish.
