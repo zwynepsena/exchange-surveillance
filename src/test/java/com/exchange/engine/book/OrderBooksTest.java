@@ -8,14 +8,15 @@ import static org.junit.jupiter.api.Assertions.*;
 class OrderBooksTest {
 
     @Test
-    @DisplayName("ORDER_BOOK: unset or blank → treemap (the default); treemap / array by name, case-insensitive")
+    @DisplayName("ORDER_BOOK: unset or blank → array (the default); array / treemap by name, case-insensitive")
     void namesAndDefault() {
-        assertInstanceOf(TreeMapOrderBook.class, OrderBooks.named(null).get());
-        assertInstanceOf(TreeMapOrderBook.class, OrderBooks.named("  ").get());
+        assertInstanceOf(ArrayOrderBook.class, OrderBooks.named(null).get());
+        assertInstanceOf(ArrayOrderBook.class, OrderBooks.named("  ").get());
         assertInstanceOf(TreeMapOrderBook.class, OrderBooks.named("treemap").get());
         assertInstanceOf(ArrayOrderBook.class, OrderBooks.named("array").get());
         assertInstanceOf(ArrayOrderBook.class, OrderBooks.named(" ARRAY ").get());
-        assertEquals("treemap", OrderBooks.canonicalName(null));
+        assertEquals("array", OrderBooks.canonicalName(null));
+        assertEquals("treemap", OrderBooks.canonicalName("TreeMap"));
         assertEquals("array", OrderBooks.canonicalName("Array"));
     }
 

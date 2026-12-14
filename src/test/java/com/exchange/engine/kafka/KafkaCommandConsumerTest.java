@@ -248,11 +248,12 @@ class KafkaCommandConsumerTest {
 
         assertEquals(0, loop.skippedCount(), "No symbol may be skipped and committed");
         assertEquals(3, loop.symbolCount());
+        assertEquals("ArrayOrderBook", loop.engine(SYM).book().getClass().getSimpleName(), "array is the default");
         assertEquals("matching-engine", EngineApp.consumerProps("x:1").get("group.id"));
     }
 
     @Test
-    @DisplayName("ORDER_BOOK=array: the production loop uses ArrayOrderBook and publishes exactly the same events")
+    @DisplayName("Both books in the production loop publish exactly the same events; the default loop uses ArrayOrderBook")
     void arrayBookPublishesTheSameEvents() {
         List<EngineCommand> cmds = List.of(
                 NewOrderCommand.limit(1, 1, "a", SELL, 100, 10),

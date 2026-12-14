@@ -27,8 +27,8 @@ The project shows two things side by side:
  │  KafkaCommandConsumer   (single thread per symbol)     │
  │        │                                               │
  │        ▼                                               │
- │  MatchingEngine ──► OrderBook (TreeMap price levels,   │
- │        │                       FIFO queue per level)   │
+ │  MatchingEngine ──► OrderBook (array indexed by price, │
+ │        │                       FIFO list per level)    │
  │        ▼                                               │
  │  KafkaEventPublisher   (implements EventListener)      │
  └────────────────────────┬───────────────────────────────┘
@@ -49,7 +49,7 @@ The engine core (`engine`, `book`, `model`, `command`, `event` packages) has **n
 ```
 src/main/java/com/exchange/engine/
 ├── MatchingEngine.java          matching, validation, self-trade prevention, duplicate detection
-├── book/                        OrderBook interface + TreeMapOrderBook
+├── book/                        OrderBook interface, ArrayOrderBook (default), TreeMapOrderBook (reference)
 ├── model/                       Order, Side, OrderType
 ├── command/                     NewOrderCommand, CancelCommand (sealed EngineCommand)
 ├── event/                       OrderAccepted, TradeExecuted, ... (sealed EngineEvent)
@@ -85,7 +85,7 @@ mvn test                             # unit tests (no Docker needed)
 mvn verify                           # + integration tests against real Kafka (Testcontainers)
 
 # 3. Run the engine against local Kafka (Ctrl+C stops it cleanly)
-mvn -q compile exec:exec             # env: KAFKA_BOOTSTRAP (localhost:9092), ORDER_BOOK (treemap | array)
+mvn -q compile exec:exec             # env: KAFKA_BOOTSTRAP (localhost:9092), ORDER_BOOK (array | treemap)
 ```
 
 To send an order by hand:
@@ -261,6 +261,16 @@ The full decision log, with the discussion behind each decision, is in [`docs/PL
 | **Self-trade prevention**: if an incoming order would match the same account's resting order, matching stops; earlier fills stand, and the rest of the incoming order is cancelled (`SELF_TRADE_PREVENTION`) | Mirrors real venues. It also means wash trading here *requires* at least two colluding accounts, which makes the surveillance problem a more realistic, graph-shaped one. |
 | **Idempotency through `clientOrderId`**, per account, for all time: a second order with the same (account, `clientOrderId`) is rejected as `DUPLICATE_CLIENT_ORDER_ID`, even if the first one has already filled | A client resending after a network error must not create a second order. Only *accepted* orders use up an id, so a client can fix an invalid order and resend it under the same id. This guarantees **at most one `OrderAccepted` per (account, `clientOrderId`)**, which the surveillance side relies on to join simulator labels to engine events. |
 
+### Performance (part D)
+
+| Decision | Why |
+|---|---|
+| **`ArrayOrderBook` is the default** (`ORDER_BOOK=array`); `TreeMapOrderBook` stays as the reference that the contract tests, the differential test and the crash-recovery test check it against | Same events, byte for byte, so the choice cannot change the output or a replay. In the engine it handles ×1.45–1.50 the commands per second and allocates about half as much per command ([`reports/d/BENCHMARK.md`](reports/d/BENCHMARK.md)). |
+| **One array slot per price tick, per side, plus a bitset of non-empty levels**; each level is a doubly linked list of (recycled) nodes, found through a primitive `long → node` map | Best price is an index read, an order's price is directly its slot, cancelling from the middle of a level is O(1), and no `Long` is boxed. The list nodes are separate objects rather than links inside `Order`, so the model class carries no book-specific fields. |
+| **Prices outside the window are never rejected** | An empty window re-centres, otherwise it grows (up to 2^20 levels). A level beyond that span goes to a small sorted overflow map, and the best price compares both, so the order of levels is always the reference book's. |
+
+**Where the time goes.** The matching engine spends **0.11–0.18 µs per command** with the array book (JMH medians, no I/O: 0.11 µs on the replayed days, 0.18 µs on a deep synthetic book). Through Kafka, the engine's start-up replay of its 1.5M-command journal runs at 186–307k commands/s, about **3–5 µs per command**, with no measurable difference between the two books. So reading from Kafka and decoding JSON take about 95 % of each command's time. The next optimisation would be the message format and batching (a binary encoding, larger fetch and produce batches), not the order book. That is future work and not implemented.
+
 ### Kafka integration (part K)
 
 | Decision | Why |
@@ -300,6 +310,6 @@ The full decision log, with the discussion behind each decision, is in [`docs/PL
 | **A**: matching engine | Order book, matching, validation, time and symbol on events, self-trade prevention, idempotency | ✅ done |
 | **K**: Kafka integration | Local Kafka, JSON codec, publisher and consumer, replay-based crash recovery | ✅ done |
 | **B**: market surveillance | **B1** manipulation types and their data traces ✅ · **B2** labelled market simulator ✅ · **B3** feature engineering and EDA ✅ · **B4** LightGBM vs. Isolation Forest, error analysis on market makers ✅ · **B5** real-time scoring, SHAP explanations, Streamlit panel ✅ | ✅ done |
-| **D**: performance | `ArrayOrderBook` behind the same contract tests plus a differential test ✅ · JMH benchmark ([`reports/d/BENCHMARK.md`](reports/d/BENCHMARK.md)): ×1.45–1.50 commands/s in the engine, no measurable change through Kafka ✅ · selectable with `ORDER_BOOK`, TreeMap stays the default ✅ · snapshots | in progress |
+| **D**: performance | `ArrayOrderBook` behind the same contract tests plus a differential test ✅ · JMH benchmark ([`reports/d/BENCHMARK.md`](reports/d/BENCHMARK.md)): ×1.45–1.50 commands/s in the engine, no measurable change through Kafka ✅ · `ORDER_BOOK=array` is the default, `treemap` stays the reference in the tests ✅ · snapshots | in progress |
 
 For part B in detail, see the domain notes in [`docs/B1-MANIPULATION.md`](docs/B1-MANIPULATION.md), the simulation design in [`docs/SIMULATION.md`](docs/SIMULATION.md) and the detection plan in [`docs/B3-PLAN.md`](docs/B3-PLAN.md). The planning doc [`docs/PLAN.md`](docs/PLAN.md) (part B section) is in Turkish.

@@ -4,14 +4,15 @@ import java.util.Locale;
 import java.util.function.Supplier;
 
 /**
- * Chooses the OrderBook implementation by name: "treemap" (default, the reference) or "array" (part D, faster).
+ * Chooses the OrderBook implementation by name: "array" (default, part D, faster) or "treemap" (the reference the
+ * tests check the array book against).
  * Both produce identical events (OrderBookDifferentialTest), so the choice never changes the engine's output,
  * only its speed. EngineApp reads the name from the ORDER_BOOK environment variable.
  */
 public final class OrderBooks {
 
     public static final String ENV_VAR = "ORDER_BOOK";
-    public static final String DEFAULT = "treemap";
+    public static final String DEFAULT = "array";
 
     private OrderBooks() {
     }
@@ -23,7 +24,7 @@ public final class OrderBooks {
             case "treemap" -> TreeMapOrderBook::new;
             case "array" -> ArrayOrderBook::new;
             default -> throw new IllegalArgumentException(
-                    ENV_VAR + "=" + name + " is not a book; use treemap (default) or array");
+                    ENV_VAR + "=" + name + " is not a book; use array (default) or treemap");
         };
     }
 

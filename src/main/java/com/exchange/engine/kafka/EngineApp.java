@@ -26,7 +26,7 @@ import java.util.function.Supplier;
  *
  * Settings (environment variables):
  *   KAFKA_BOOTSTRAP : default localhost:9092
- *   ORDER_BOOK      : treemap (default) or array. Both books produce identical events (part D,
+ *   ORDER_BOOK      : array (default) or treemap. Both books produce identical events (part D,
  *                     reports/d/BENCHMARK.md), so switching never changes the output or the replay.
  *
  * Restarts are safe (K3): on every start the engine replays "orders" from the beginning, the book returns exactly

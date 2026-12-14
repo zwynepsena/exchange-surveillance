@@ -11,7 +11,7 @@ import java.util.List;
  *
  * Two implementations:
  *   1. TreeMapOrderBook : simple, the correctness reference (A1)
- *   2. ArrayOrderBook   : fast, a tick-indexed array per side (part D)
+ *   2. ArrayOrderBook   : fast, a tick-indexed array per side (part D); the engine's default (OrderBooks)
  * Both pass the same contract tests, and OrderBookDifferentialTest checks that they produce identical events.
  *
  * Ordering rules:

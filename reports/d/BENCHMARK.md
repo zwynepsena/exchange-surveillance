@@ -115,6 +115,7 @@ The matching loop asks the book three things on every iteration: `isEmpty(opposi
   | 3 | treemap | 5.68 s | 271 k |
   | 4 | array | 5.01 s | 307 k |
 
-  That is 3–5 µs per command, against 0.1–0.16 µs for the engine itself, and the run-to-run spread is bigger than any book difference. Today, in `EngineApp`, a switch would not make the system measurably faster: Kafka reads and JSON decoding dominate.
+  That is 3–5 µs per command, against 0.11–0.18 µs for the engine itself with the array book (0.16–0.27 µs with TreeMap), and the run-to-run spread is bigger than any book difference. Today, in `EngineApp`, a switch would not make the system measurably faster: Kafka reads and JSON decoding dominate.
+- **Decision (14 Dec 2026):** `ORDER_BOOK=array` is the default. TreeMap stays as the reference in the contract, differential and crash-recovery tests.
 - **Where it would matter.** At higher volumes (deeper books, more symbols per process) or with a faster transport, the array book's lower allocation and flatter tail would count for more.
 - **Numbers are from battery with Low Power Mode.** A plugged-in rerun would raise both books' absolute numbers. The comparison was interleaved under identical conditions, so I expect the ratios to hold, but they have not been re-measured plugged in.

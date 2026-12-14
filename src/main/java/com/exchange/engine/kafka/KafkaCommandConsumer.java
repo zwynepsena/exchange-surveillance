@@ -2,7 +2,7 @@ package com.exchange.engine.kafka;
 
 import com.exchange.engine.MatchingEngine;
 import com.exchange.engine.book.OrderBook;
-import com.exchange.engine.book.TreeMapOrderBook;
+import com.exchange.engine.book.OrderBooks;
 import com.exchange.engine.command.CancelCommand;
 import com.exchange.engine.command.NewOrderCommand;
 import org.apache.kafka.clients.consumer.Consumer;
@@ -83,9 +83,9 @@ public final class KafkaCommandConsumer implements Runnable {
     private long skipped;
     private long replayed;
 
-    /** Handles every symbol, with TreeMapOrderBook. */
+    /** Handles every symbol, with the default book (OrderBooks.DEFAULT). */
     public KafkaCommandConsumer(Consumer<String, String> consumer, KafkaEventPublisher publisher, JsonCodec codec) {
-        this(consumer, publisher, codec, TreeMapOrderBook::new);
+        this(consumer, publisher, codec, OrderBooks.named(null));
     }
 
     /** Handles every symbol; each symbol's book comes from `books`. */
@@ -102,7 +102,7 @@ public final class KafkaCommandConsumer implements Runnable {
      */
     KafkaCommandConsumer(Consumer<String, String> consumer, KafkaEventPublisher publisher, JsonCodec codec,
                                 Predicate<String> acceptsSymbol) {
-        this(consumer, publisher, codec, acceptsSymbol, TreeMapOrderBook::new);
+        this(consumer, publisher, codec, acceptsSymbol, OrderBooks.named(null));
     }
 
     private KafkaCommandConsumer(Consumer<String, String> consumer, KafkaEventPublisher publisher, JsonCodec codec,

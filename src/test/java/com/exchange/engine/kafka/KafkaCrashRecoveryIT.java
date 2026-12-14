@@ -111,7 +111,8 @@ class KafkaCrashRecoveryIT {
         String bootstrap = KAFKA.getBootstrapServers();
         List<EngineCommand> commands = randomCommands(seed);
 
-        // Reference: the same commands through an in-memory engine that never crashes. Events per command are recorded too.
+        // Reference: the same commands through an in-memory TreeMap engine that never crashes (the engine under test
+        // uses the default book, ArrayOrderBook). Events per command are recorded too.
         List<String> expectedEvents = new ArrayList<>();
         List<Integer> eventsPerCommand = new ArrayList<>();
         MatchingEngine reference = new MatchingEngine(symbol, new TreeMapOrderBook(),
