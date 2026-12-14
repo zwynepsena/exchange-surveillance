@@ -56,8 +56,8 @@ src/main/java/com/exchange/engine/
 └── kafka/                       JsonCodec, KafkaCommandConsumer, KafkaEventPublisher, EngineApp
 sim/                             one uv project, three packages
 ├── marketsim/                   B2: labelled market simulator (traders, lockstep driver, export)
-├── marketcore/                  shared: book view rebuilt from events, protocol constants, raw-data layout
-└── surveillance/                B3-B5: features, models, explanations, live detector, panel
+├── marketcore/                  shared: book view rebuilt from events, command format, raw-data layout
+└── surveillance/                B3-B5: features, models, explanations, live detector, panel (+ Trade page)
                                  (never imports marketsim; a test enforces it)
 docs/
 ├── PLAN.md                      full plan and decision log (Turkish, personal planning doc)
@@ -148,8 +148,26 @@ uv run surveillance select                    # B4: fit on train, choose on val,
 uv run surveillance evaluate                  # the frozen model on val (debugging)
 uv run surveillance evaluate --evaluate-test  # the test evaluation; appended to reports/b4/test_runs.jsonl
 uv run surveillance live --symbol-prefix LIVE-   # B5: engine-events → alerts topic, live
-uv run surveillance panel                     # B5: Streamlit panel (replay a day from files, or follow Kafka live)
+uv run surveillance panel                     # B5: Streamlit panel (replay a day, follow Kafka live, or trade by hand)
 ```
+
+#### Live demo: trade by hand
+
+```bash
+docker compose up -d                  # Kafka (+ Kafka UI on :8080)
+mvn -q compile exec:exec              # the engine, in its own terminal; it replays the journal first
+cd sim && uv run surveillance panel   # open http://localhost:8501 and pick "Trade (demo)" in the sidebar
+```
+
+The Trade page sends orders to the `orders` topic with key = symbol, exactly like the simulator. It never calls the engine directly, so every manual order is in the journal and survives a replay. Each order gets a random UUID as its `clientOrderId`. The page shows the top 10 bid and ask levels and the symbol's recent engine events, newest first, both rebuilt from `engine-events` with the shared book view. That makes the engine's rules visible:
+
+- **Partial fill and maker price:** sell 10 @ 100.00, then buy 4 @ 100.50. The trade is at 100.00, and 6 stay on the book.
+- **Self-trade prevention:** send a MARKET buy from the account that owns the ask. The remainder is cancelled and the resting order is kept.
+- **Duplicate rejection:** "Resend last order" reuses the last `clientOrderId`. The engine rejects it with `DUPLICATE_CLIENT_ORDER_ID`.
+
+The default symbol is `DEMO-BTC-TRY`. Simulator symbols (`SIM-*`, `LIVE-*`) are refused, so the simulated days stay reproducible. If Kafka is down, the page says so. If the engine is not running, orders are still journalled, the page warns that no answer came, and the engine processes the orders when it starts.
+
+#### Live detection
 
 For a live demo, run the engine and `surveillance live --symbol-prefix LIVE-`. Then simulate a day under an unused symbol into a separate data root, e.g. a copy of `data/sim/days/SIM-D021/config.yaml` with `symbol: LIVE-D021`: `uv run marketsim run <that config> --root ../data/live-demo`. Alerts appear on the `alerts` topic (and in the panel's Live mode) as each 5-minute window closes. They are identical to scoring the same day offline (checked: 47 of 47).
 

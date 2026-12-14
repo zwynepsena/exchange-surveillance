@@ -8,8 +8,11 @@ Modes:
     labels can be shown next to the alerts; they are read from the label files for evaluation only and never reach
     the detector.
   * Live: follows the engine-events and alerts topics (start `surveillance live` and a simulation first).
+  * Trade (demo): manual order entry on a non-simulated symbol through the Kafka `orders` topic, with the live order
+    book and engine events for that symbol (surveillance.trading).
 
-Layout: the price chart sits above an alert lane on the same time axis, with one row per account and one mark per
+Replay layout: metrics, then the price chart (with the selected alert's explanation beside it), then the alerts
+table. The price chart sits above an alert lane on the same time axis, with one row per account and one mark per
 alerted 5-minute window. With ground truth on, the marks are coloured: correct alert, false alarm, or missed episode
 window. Selecting an alert (or an account) shades only that account's windows on the price chart, in the same
 colours, and draws its orders, cancels and trades.
@@ -27,7 +30,7 @@ import pyarrow.parquet as pq
 import streamlit as st
 
 from marketcore.rawdata import events_path, label_path
-from surveillance import dataset, live
+from surveillance import dataset, live, trading
 from surveillance.explain import TZ, window_label
 from surveillance.features import WINDOW_MS, build_features
 
@@ -205,16 +208,14 @@ def replay_page() -> None:
         c3.metric("correct alerts", int((alerts["status"] == "correct alert").sum()))
         c4.metric("missed episode windows", len(missed))
 
-    st.caption("Alerts, highest score first. Select a row to see its full explanation and that account's activity "
-               "on the chart.")
-    table = alerts.sort_values("score", ascending=False).reset_index(drop=True)
-    cols = ["window", "account", "score"] + (["truth"] if show_truth else []) + ["summary"]
-    picked = st.dataframe(table[cols], hide_index=True, width="stretch", height=260, on_select="rerun",
-                          selection_mode="single-row",
-                          column_config={"score": st.column_config.NumberColumn(format="%.2f"),
-                                         "summary": st.column_config.TextColumn(width="large")})
-    rows = picked.selection.rows if picked is not None else []
-    selected = table.iloc[rows[0]] if rows else None
+    # The table is drawn below the chart, but its selection decides what the chart shows: read it from the
+    # widget's state (set by the previous run) before drawing anything.
+    table = alerts.sort_values(["score", "account", "windowStart"], ascending=[False, True, True],
+                               kind="mergesort").reset_index(drop=True)
+    table_key = f"alerts_{d['day']}_{show_truth}"   # a new day or truth toggle starts with no selection
+    state = st.session_state.get(table_key)
+    rows = list(state["selection"]["rows"]) if state is not None else []
+    selected = table.iloc[rows[0]] if rows and rows[0] < len(table) else None
 
     accounts = sorted(set(alerts["account"]) | set(missed["account"]))
     default = accounts.index(int(selected["account"])) + 1 if selected is not None else 0
@@ -232,15 +233,29 @@ def replay_page() -> None:
     chart = price_chart(_price_series(data["trades"]), _account_bands(lane, account), marks)
     if len(lane):
         chart = alt.vconcat(chart, alert_lane(lane.drop(columns="ws"), account)).resolve_scale(x="shared")
-    st.altair_chart(chart, width="stretch")
-    st.caption("Lane: one row per account, one mark per alerted 5-minute window"
-               + (" (green correct alert, orange false alarm, purple missed episode window)" if show_truth else "")
-               + ". Select an alert or an account to shade that account's windows on the price chart and draw its "
-                 "orders, cancels and trades.")
 
-    if selected is not None:
+    left, right = st.columns([3, 2], gap="medium")
+    with left:
+        st.altair_chart(chart, width="stretch")
+        st.caption("Lane: one row per account, one mark per alerted 5-minute window"
+                   + (" (green correct alert, orange false alarm, purple missed episode window)" if show_truth
+                      else "")
+                   + ". Select an alert or an account to shade that account's windows on the price chart and draw "
+                     "its orders, cancels and trades.")
+    with right:
         with st.container(border=True):
-            _detail(selected)
+            if selected is not None:
+                _detail(selected)
+            else:
+                st.markdown("**Explanation**")
+                st.caption("Select an alert in the table below to see why it was flagged.")
+
+    st.caption("Alerts, highest score first.")
+    cols = ["window", "account", "score"] + (["truth"] if show_truth else []) + ["summary"]
+    st.dataframe(table[cols], key=table_key, hide_index=True, width="stretch", height=320, on_select="rerun",
+                 selection_mode="single-row",
+                 column_config={"score": st.column_config.NumberColumn(format="%.2f"),
+                                "summary": st.column_config.TextColumn(width="large")})
 
 
 # ---------------------------------------------------------------------- live
@@ -312,9 +327,172 @@ def live_page() -> None:
     _draw()
 
 
+# ---------------------------------------------------------------------- trade (manual order entry, demo)
+
+@st.cache_resource(show_spinner="Connecting to Kafka…")
+def _market(bootstrap: str) -> trading.DemoMarket:
+    return trading.DemoMarket(bootstrap)       # raises KafkaUnavailable; Streamlit does not cache a failure
+
+
+def _try(ticks) -> str:
+    return "" if ticks is None else f"{trading.ticks_to_try(int(ticks)):,.2f}"
+
+
+def _event_rows(events: list[dict]) -> pd.DataFrame:
+    """Engine events (newest first) as readable rows; trades say which side was partly filled and at whose price."""
+    accepted, filled, rows = {}, {}, []
+    for e in reversed(events):                       # oldest first, to follow each order's remaining quantity
+        t = e["type"]
+        row = {"time": pd.Timestamp(e["timestamp"], unit="ms", tz="UTC").tz_convert(TZ).strftime("%H:%M:%S.%f")[:-3],
+               "event": t, "orderId": e.get("orderId"),
+               "account": "" if e.get("accountId") is None else str(e["accountId"]),
+               "side": e.get("side", ""), "price (TRY)": _try(e.get("price")), "qty": e.get("quantity"),
+               "detail": ""}
+        if t == "OrderAccepted":
+            accepted[e["orderId"]] = e
+            row["event"] = "accepted"
+            row["detail"] = f"{e['orderType']} · clientOrderId {e['clientOrderId'][:8]}…"
+            if e["orderType"] == "MARKET":
+                row["price (TRY)"] = "market"
+        elif t == "OrderRested":
+            row.update(event="rested", qty=e["remainingQuantity"], detail=f"{e['remainingQuantity']} rests on the book")
+        elif t == "TradeExecuted":
+            parts = []
+            for role, oid in (("maker", e["makerOrderId"]), ("taker", e["takerOrderId"])):
+                filled[oid] = filled.get(oid, 0) + e["quantity"]
+                total = accepted.get(oid, {}).get("quantity")
+                if total is not None:
+                    parts.append(f"{role} #{oid} {'filled' if filled[oid] >= total else 'partly filled'} "
+                                 f"({filled[oid]}/{total})")
+            taker = accepted.get(e["takerOrderId"], {})
+            limit = (f"; taker's limit was {_try(taker['price'])}" if taker.get("orderType") == "LIMIT"
+                     and taker.get("price") != e["price"] else "")
+            row.update(event="trade", orderId=e["takerOrderId"], side=e["takerSide"],
+                       account=f"{e['takerAccountId']} ← {e['makerAccountId']}",
+                       detail=f"at the maker's price{limit} · " + ", ".join(parts))
+        elif t == "OrderCancelled":
+            why = {"USER_REQUESTED": "cancelled by the user", "NO_LIQUIDITY": "MARKET remainder: no liquidity left",
+                   "SELF_TRADE_PREVENTION": "self-trade prevention: remainder cancelled, the account's own resting "
+                                            "order kept"}
+            row.update(event="cancelled", qty=e["cancelledQuantity"], detail=why.get(e["reason"], e["reason"]))
+        elif t in ("OrderRejected", "CancelRejected"):
+            row.update(event="rejected" if t == "OrderRejected" else "cancel rejected", detail=e["reason"])
+        rows.append(row)
+    df = pd.DataFrame(rows[::-1])
+    df["orderId"], df["qty"] = df["orderId"].astype("Int64"), df["qty"].astype("Int64")
+    return df
+
+
+def _book_table(levels: list[tuple[int, int]]) -> pd.DataFrame:
+    return pd.DataFrame({"price (TRY)": [_try(p) for p, _ in levels], "qty": [q for _, q in levels]})
+
+
+def _say(result: dict | None, what: str) -> None:
+    if result is None:
+        st.warning(f"{what} was written to Kafka, but the engine did not answer within 5 s. Is EngineApp running? "
+                   "(`mvn -q compile exec:exec`). The command stays in the journal and is processed when it starts.")
+    elif result["type"] in ("OrderRejected", "CancelRejected"):
+        st.error(f"{what} rejected by the engine: {result['reason']}")
+    else:
+        st.success(f"{what}: {result['type']} (orderId {result['orderId']})")
+
+
+def trade_page() -> None:
+    bootstrap = st.sidebar.text_input("Kafka", "localhost:9092")
+    st.subheader("Trade — manual orders (demo)")
+    st.caption("Orders go to the Kafka `orders` topic with key = symbol, like the simulator's, so they are in the "
+               "journal and survive an engine replay. The book and events below are rebuilt from `engine-events`.")
+    try:
+        market = _market(bootstrap)
+    except trading.KafkaUnavailable as e:
+        st.error(f"Kafka is not running or not reachable: {e}\n\nStart it with `docker compose up -d`, then reload.")
+        return
+
+    symbol = st.text_input("Symbol", trading.DEFAULT_SYMBOL).strip().upper()
+    if err := trading.symbol_error(symbol):
+        st.error(err)
+        return
+
+    form_col, cancel_col = st.columns([3, 2], gap="medium")
+    with form_col, st.form("order", border=True):
+        st.markdown("**New order**")
+        a, b, c = st.columns(3)
+        account = a.number_input("Account id", min_value=1, value=1001, step=1)
+        side = b.radio("Side", ["BUY", "SELL"], horizontal=True)
+        otype = c.radio("Type", ["LIMIT", "MARKET"], horizontal=True)
+        p, q = st.columns(2)
+        price_text = p.text_input("Price (TRY, LIMIT only)", "100.00")
+        qty = q.number_input("Quantity", min_value=1, value=10, step=1)
+        sent = st.form_submit_button("Send order", type="primary")
+    with cancel_col:
+        with st.form("cancel", border=True):
+            st.markdown("**Cancel**")
+            oid = st.number_input("orderId", min_value=1, value=None, step=1, placeholder="from the events below")
+            cancelled = st.form_submit_button("Cancel order")
+        last = st.session_state.get("last_order")
+        resend = st.button("Resend last order with the same clientOrderId", disabled=last is None,
+                           help="Shows the engine's duplicate check: an accepted clientOrderId cannot be reused "
+                                "by the same account.")
+
+    ready = market.caught_up() >= 1.0
+    if (sent or cancelled or resend) and not ready:
+        st.warning("Still reading the engine-events backlog; try again in a moment.")
+    elif sent:
+        try:
+            ticks = trading.price_to_ticks(price_text) if otype == "LIMIT" else 0
+        except ValueError as e:
+            st.error(str(e))
+        else:
+            try:
+                cid, r = market.submit_order(symbol, int(account), side, otype, ticks, int(qty))
+                st.session_state["last_order"] = dict(symbol=symbol, account_id=int(account), side=side,
+                                                      order_type=otype, price_ticks=ticks, quantity=int(qty),
+                                                      client_order_id=cid)
+                _say(r, f"{side} {otype} {int(qty)}" + (f" @ {_try(ticks)} TRY" if otype == "LIMIT" else ""))
+            except trading.KafkaUnavailable as e:
+                st.error(str(e))
+    elif cancelled:
+        if oid is None:
+            st.error("Enter the orderId to cancel.")
+        else:
+            try:
+                _say(market.submit_cancel(symbol, int(oid)), f"Cancel #{int(oid)}")
+            except trading.KafkaUnavailable as e:
+                st.error(str(e))
+    elif resend and last is not None:
+        try:
+            _, r = market.submit_order(**last)
+            _say(r, f"Resend of clientOrderId {last['client_order_id'][:8]}…")
+        except trading.KafkaUnavailable as e:
+            st.error(str(e))
+
+    @st.fragment(run_every=1)
+    def _live():
+        done = market.caught_up()
+        if done < 1.0:
+            st.progress(done, text=f"Reading the engine-events backlog… {done:.0%}")
+        snap = market.snapshot(symbol, levels=10)
+        st.markdown(f"**Order book — {symbol}** (top 10 levels)"
+                    + (f" · last trade {_try(snap['last'])} TRY" if snap["last"] is not None else ""))
+        bid_col, ask_col = st.columns(2)
+        bid_col.caption("Bids (best first)")
+        bid_col.dataframe(_book_table(snap["bids"]), hide_index=True, width="stretch", height=387)
+        ask_col.caption("Asks (best first)")
+        ask_col.dataframe(_book_table(snap["asks"]), hide_index=True, width="stretch", height=387)
+        st.markdown("**Recent events** (newest first)")
+        if snap["events"]:
+            st.dataframe(_event_rows(snap["events"]), hide_index=True, width="stretch",
+                         height=420, column_config={"detail": st.column_config.TextColumn(width="large")})
+        elif done >= 1.0:
+            st.info(f"No events for {symbol} yet. Send an order above (the engine must be running).")
+    _live()
+
+
 st.title("Market surveillance")
-mode = st.sidebar.radio("Mode", ["Replay (files)", "Live (Kafka)"])
+mode = st.sidebar.radio("Mode", ["Replay (files)", "Live (Kafka)", "Trade (demo)"])
 if mode.startswith("Replay"):
     replay_page()
-else:
+elif mode.startswith("Live"):
     live_page()
+else:
+    trade_page()
