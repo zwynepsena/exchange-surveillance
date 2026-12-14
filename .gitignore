@@ -3,7 +3,7 @@ target/
 *.iml
 .DS_Store
 out/
-.github
+.github/modernize/
 .vscode/
 data/
 sim/.venv/

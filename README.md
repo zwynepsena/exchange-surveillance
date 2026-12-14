@@ -7,7 +7,14 @@ The project shows two things side by side:
 1. **Engineering:** a deterministic, well-tested matching engine. Kafka is its command journal, and the engine survives crashes by replaying that journal.
 2. **Data science:** a simulator produces labelled market activity, and a detection model learns to separate manipulators from legitimate traders who look like them, such as market makers.
 
-**Status:** the engine (part A), the Kafka integration (part K) and surveillance (part B) are complete; see the [results](#results-test-days-first-logged-run) and the [Roadmap](#roadmap).
+**All market data in this project is simulated.** No real exchange data, accounts or trades are used; the traders, their orders and the manipulation labels all come from the simulator in [`sim/`](sim/).
+
+![Surveillance panel replaying test day SIM-D030](docs/img/panel.png)
+*The surveillance panel replaying a simulated test day: price on top, one row per flagged account below (green correct alert, orange false alarm, purple missed episode window).*
+
+**Status:** the engine (part A), the Kafka integration (part K) and surveillance (part B) are complete, and part D (array order book, JMH benchmark) is done apart from snapshots; see the [results](#results-test-days-first-logged-run) and the [Roadmap](#roadmap).
+
+Built with AI coding assistants; architecture, design decisions and evaluation protocol are my own.
 
 ---
 
@@ -240,6 +247,7 @@ The real reason the scores are high is the data: the simulated manipulation is r
 
 - **The detector's state is in memory.** After a restart it starts over from the end of the stream (or with `--from-beginning`, from the start), so windows that were open at the restart are scored on partial data.
 - **No consumer group (by design).** The detector and the panel assign Kafka partitions directly. With a consumer group, the broker's group coordinator kept timing out on the detector's join and used ~90 % CPU. That slowed the engine's offset commits: a demo day took 18 min instead of 31 s. One detector process therefore handles all partitions; scaling out would mean assigning partition subsets explicitly.
+- **Errors cluster at the start of each day.** On val (frozen model, 5 days), the first two 5-minute windows of the day are 9 % of all windows but hold 27 % of the false alarms (10 of 37) and 21 % of the missed windows (10 of 48). Per 1,000 negative windows that is 5.9 false alarms against 1.6 for the rest of the day, and the miss rate is 11 % against 5 %. The false-alarm excess lasts about 20 minutes: the first four windows hold 22 of the 37. The likely cause is a cold start, because the trailing 30-minute features have no history yet when the day opens; no ablation has confirmed that. The counts are small (one day of the five had no early errors at all).
 - **Simulated ground truth.** All results are on simulated data, and the simulator was built from the same B1 notes as the features. They show that the pipeline works and how it generalises to unseen variants, not how it would perform on a real exchange.
 
 ---
@@ -313,3 +321,9 @@ The full decision log, with the discussion behind each decision, is in [`docs/PL
 | **D**: performance | `ArrayOrderBook` behind the same contract tests plus a differential test ✅ · JMH benchmark ([`reports/d/BENCHMARK.md`](reports/d/BENCHMARK.md)): ×1.41–1.51 commands/s in the engine, about +4 % through Kafka ✅ · `ORDER_BOOK=array` is the default, `treemap` stays the reference in the tests ✅ · snapshots | in progress |
 
 For part B in detail, see the domain notes in [`docs/B1-MANIPULATION.md`](docs/B1-MANIPULATION.md), the simulation design in [`docs/SIMULATION.md`](docs/SIMULATION.md) and the detection plan in [`docs/B3-PLAN.md`](docs/B3-PLAN.md). The planning doc [`docs/PLAN.md`](docs/PLAN.md) (part B section) is in Turkish.
+
+---
+
+## License
+
+[MIT](LICENSE)
