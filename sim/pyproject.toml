@@ -1,13 +1,19 @@
 [project]
 name = "marketsim"
 version = "0.1.0"
-description = "B2: labelled market simulator (lockstep against the Java matching engine over Kafka)"
+description = "B2: labelled market simulator (marketsim) and B3-B5: market-surveillance detector (surveillance)"
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "confluent-kafka>=2.6",
+    "lightgbm>=4.7.0",
+    "matplotlib>=3.11.2",
     "numpy>=2.1",
+    "pandas>=3.1.2",
     "pyarrow>=18",
     "pyyaml>=6",
+    "scikit-learn>=1.10.0",
+    "shap>=0.54.1",
+    "streamlit>=1.68.0",
 ]
 
 [dependency-groups]
@@ -15,9 +21,10 @@ dev = ["pytest>=8"]
 
 [project.scripts]
 marketsim = "marketsim.cli:main"
+surveillance = "surveillance.cli:main"
 
 [tool.hatch.build.targets.wheel]
-packages = ["marketsim", "marketcore"]
+packages = ["marketsim", "marketcore", "surveillance"]
 
 [build-system]
 requires = ["hatchling"]

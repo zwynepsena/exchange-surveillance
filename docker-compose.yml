@@ -54,6 +54,7 @@ services:
   #
   #   orders        : commands to the engine. Also the JOURNAL → never deleted (retention.ms=-1).
   #   engine-events : events produced by the engine. Also never deleted, so surveillance can read from the start.
+  #   alerts        : alerts from the surveillance detector (B5), with their reasons. Default retention (7 days).
   #
   # Partitions = 1 for now. The message key is the symbol, so all commands for a symbol
   # go to the same partition and keep their order (PLAN.md, critical point 5).
@@ -73,7 +74,9 @@ services:
             --partitions 1 --replication-factor 1 --config retention.ms=-1
         $$T --bootstrap-server $$B --create --if-not-exists --topic engine-events \
             --partitions 1 --replication-factor 1 --config retention.ms=-1
-        $$T --bootstrap-server $$B --describe --topic orders,engine-events
+        $$T --bootstrap-server $$B --create --if-not-exists --topic alerts \
+            --partitions 1 --replication-factor 1
+        $$T --bootstrap-server $$B --describe --topic orders,engine-events,alerts
 
   kafka-ui:
     image: kafbat/kafka-ui:latest

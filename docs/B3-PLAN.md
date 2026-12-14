@@ -86,7 +86,10 @@ Graph features (cycles, communities) are left to B4.
 - **Train:** D001-D020. **Val:** D021-D025. **Test:** D026-D030.
 - **No row-level shuffling across days.** Cross-validation inside train uses day-grouped folds (GroupKFold over days).
 - **Val is for model choice, hyperparameters and the alert threshold.**
-- **Test is opened once**, at the end, with everything frozen.
+- **Test is opened once**, at the end, with everything frozen. This is enforced in code:
+  - test rows load only with an explicit `include_test=True`, which only the test evaluation passes; debugging uses train/val only;
+  - the test evaluation runs only via `surveillance evaluate --evaluate-test`, and only if model selection has finished and frozen the model and threshold to `data/models/detector.pkl` with a SHA-256 in `detector.json` that still matches;
+  - every test evaluation is appended to `reports/b4/test_runs.jsonl` (timestamp, git commit, model hash, metrics). The README reports the **first** logged run.
 - **Models, in order:**
   1. Single-feature rules (e.g. cancel ratio), as the baseline the rest must beat.
   2. Logistic regression on scaled features.
