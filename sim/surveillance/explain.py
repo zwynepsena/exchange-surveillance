@@ -118,7 +118,7 @@ def describe(account_id: int, window_start: int, x: pd.Series, reasons: list[dic
             f"cancelled {x['n_cancels']:.0f}, {x['n_trades']:.0f} trades.")
     if not reasons:
         return head
-    return head + " Flagged because it " + "; ".join(r["text"] for r in reasons) + "."
+    return head + " Flagged because: " + "; ".join(r["text"] for r in reasons) + "."
 
 
 # ---------------------------------------------------------------------- report helpers

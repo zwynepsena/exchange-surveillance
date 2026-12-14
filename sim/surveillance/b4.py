@@ -134,6 +134,7 @@ def evaluate_test(root: Path = dataset.DATA) -> Path:
     """Scores the frozen selection on test and appends the run to the test log. Only via --evaluate-test."""
     frozen, meta = models.load_verified()          # refuses unless selection finished and the hash matches
     h = meta["sha256_16"]
+    git_at_start = git_state(dataset.REPO_ROOT)    # before this run writes its own report files
     previous = _previous_runs()
 
     full = dataset.load(root, splits=("train", "val", "test"), include_test=True)
@@ -173,7 +174,7 @@ def evaluate_test(root: Path = dataset.DATA) -> Path:
     run = {
         "run": len(previous) + 1,
         "timestamp": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
-        "git": git_state(dataset.REPO_ROOT),
+        "git": git_at_start,
         "model": gbm.name, "model_sha256_16": h, "threshold": t, "params": meta.get("params"),
         "same_model_as_first_run": (previous[0]["model_sha256_16"] == h) if previous else True,
         "data": {"seed": data_manifest.get("seed"), "generated_from_commit": data_manifest.get("git", {}).get("commit"),
