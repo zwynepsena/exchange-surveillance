@@ -11,8 +11,8 @@ Modes:
   * Trade (demo): manual order entry on a non-simulated symbol through the Kafka `orders` topic, with the live order
     book and engine events for that symbol (surveillance.trading).
 
-Replay layout: metrics, then the price chart (with the selected alert's explanation beside it), then the alerts
-table. The price chart sits above an alert lane on the same time axis, with one row per account and one mark per
+Replay layout: metrics, the price chart, the alert lane, the selected alert's explanation, then the alerts
+table. The alert lane uses the price chart's time axis, with one row per account and one mark per
 alerted 5-minute window. With ground truth on, the marks are coloured: correct alert, false alarm, or missed episode
 window. Selecting an alert (or an account) shades only that account's windows on the price chart, in the same
 colours, and draws its orders, cancels and trades.
@@ -39,7 +39,7 @@ st.set_page_config(page_title="Market surveillance", layout="wide")
 TICK_TRY = 0.01                     # 1 tick = 0.01 TRY (SIMULATION.md §1)
 STATUS_COLORS = {"correct alert": "#1b9e77", "false alarm": "#d95f02", "missed episode": "#7570b3",
                  "alert": "#d95f02"}
-MARK_COLORS = {"buy order": "#1f77b4", "sell order": "#d62728", "cancel": "#7f7f7f", "trade": "#111111"}
+MARK_COLORS = {"buy order": "#1f77b4", "sell order": "#d62728", "cancel": "#9e9e9e", "trade": "#ffb300"}
 
 
 def _local(ms) -> pd.Series:
@@ -50,55 +50,82 @@ def _local(ms) -> pd.Series:
 # ---------------------------------------------------------------------- charts
 
 PRICE_COLOR = "#4fc3f7"            # light blue: readable on Streamlit's dark and light themes
+# The price chart and the alert lane are two separate charts (Streamlit does not stretch a vconcat that contains a
+# layered chart to the container: it overflows). They line up because both get the same time domain, the same
+# fixed y-axis width, and no legend at the side.
+Y_AXIS_WIDTH = 64
+LANE_ROW_PX = 22
 
 
-def price_chart(price: pd.DataFrame, bands: pd.DataFrame, marks: pd.DataFrame | None, height: int = 300):
+def _x(domain, title=None):
+    return alt.X("time:T", title=title, axis=alt.Axis(format="%H:%M"),
+                 scale=alt.Scale(domain=list(domain)) if domain is not None else alt.Undefined)
+
+
+def _time_domain(price: pd.DataFrame, lane: pd.DataFrame | None = None):
+    times = [price["time"].min(), price["time"].max()]
+    if lane is not None and len(lane):
+        times += [lane["start"].min(), lane["end"].max()]
+    return [pd.Timestamp(min(times)).isoformat(), pd.Timestamp(max(times)).isoformat()]
+
+
+def price_chart(price: pd.DataFrame, bands: pd.DataFrame, marks: pd.DataFrame | None, domain=None,
+                height: int = 300):
     """price: time, price_try. bands (the selected account's alerted windows): start, end, status, tooltip.
-    marks: time, price_try, kind, detail."""
+    marks: time, price_try, kind, detail. domain: [start, end] of the time axis (shared with the alert lane)."""
     lo, hi = price["price_try"].min(), price["price_try"].max()
     pad = max((hi - lo) * 0.05, 0.05)
     if marks is not None and len(marks):
         lo, hi = min(lo, marks["price_try"].min()), max(hi, marks["price_try"].max())
-    y = alt.Y("price_try:Q", title="price (TRY)", scale=alt.Scale(domain=[lo - pad, hi + pad], zero=False))
-    x = alt.X("time:T", title=None, axis=alt.Axis(format="%H:%M"))
+    y = alt.Y("price_try:Q", title="price (TRY)", scale=alt.Scale(domain=[lo - pad, hi + pad], zero=False),
+              axis=alt.Axis(minExtent=Y_AXIS_WIDTH, maxExtent=Y_AXIS_WIDTH))
     layers = []
     if len(bands):
-        domain = [s for s in STATUS_COLORS if s in set(bands["status"])]
-        layers.append(alt.Chart(bands).mark_rect(opacity=0.28).encode(
-            x="start:T", x2="end:T",
-            color=alt.Color("status:N", legend=None,
-                            scale=alt.Scale(domain=domain, range=[STATUS_COLORS[s] for s in domain])),
+        b = bands.rename(columns={"start": "time"})
+        status = [s for s in STATUS_COLORS if s in set(b["status"])]
+        layers.append(alt.Chart(b).mark_rect(opacity=0.28).encode(
+            x=_x(domain), x2="end:T",
+            color=alt.Color("status:N", title="selected account's windows",
+                            legend=alt.Legend(orient="top", direction="horizontal"),
+                            scale=alt.Scale(domain=status, range=[STATUS_COLORS[s] for s in status])),
             tooltip=[alt.Tooltip("tooltip:N", title="window")]))
     layers.append(alt.Chart(price).mark_line(color=PRICE_COLOR, strokeWidth=1.6).encode(
-        x=x, y=y, tooltip=[alt.Tooltip("time:T", format="%H:%M:%S"), alt.Tooltip("price_try:Q", format=".2f")]))
+        x=_x(domain), y=y,
+        tooltip=[alt.Tooltip("time:T", format="%H:%M:%S"), alt.Tooltip("price_try:Q", format=".2f")]))
     if marks is not None and len(marks):
         layers.append(alt.Chart(marks).mark_point(filled=True, size=45, opacity=0.85).encode(
-            x="time:T", y="price_try:Q",
-            color=alt.Color("kind:N", title="selected account",
-                            scale=alt.Scale(domain=list(MARK_COLORS), range=list(MARK_COLORS.values()))),
-            shape=alt.Shape("kind:N", legend=None,
+            x=_x(domain), y="price_try:Q",
+            fill=alt.Fill("kind:N", title="selected account",
+                          legend=alt.Legend(orient="top", direction="horizontal"),
+                          scale=alt.Scale(domain=list(MARK_COLORS), range=list(MARK_COLORS.values()))),
+            shape=alt.Shape("kind:N", title="selected account",
+                            legend=alt.Legend(orient="top", direction="horizontal"),
                             scale=alt.Scale(domain=list(MARK_COLORS),
                                             range=["triangle-up", "triangle-down", "cross", "circle"])),
             tooltip=["kind", alt.Tooltip("time:T", format="%H:%M:%S"), alt.Tooltip("price_try:Q", format=".2f"),
                      "detail"]))
-    return alt.layer(*layers).properties(height=height)
+    return alt.layer(*layers).resolve_scale(color="independent").properties(height=height)
 
 
-def alert_lane(lane: pd.DataFrame, selected: int | None):
-    """lane: account, start, end, status, score. One row per account."""
+def alert_lane(lane: pd.DataFrame, selected: int | None, domain=None):
+    """lane: account, start, end, status, score. One row per account, LANE_ROW_PX high, so every row is labelled."""
     order = (lane.groupby("account")["start"].min().sort_values().index.astype(str).tolist())
-    domain = [s for s in STATUS_COLORS if s in set(lane["status"])]
-    base = alt.Chart(lane.assign(account=lane["account"].astype(str),
-                                 sel=lane["account"].eq(selected) if selected is not None else False))
-    rects = base.mark_rect(height=9).encode(
-        x=alt.X("start:T", title="time (Istanbul)", axis=alt.Axis(format="%H:%M")), x2="end:T",
-        y=alt.Y("account:N", sort=order, title="account", axis=alt.Axis(labelFontSize=9)),
-        color=alt.Color("status:N", title="window", scale=alt.Scale(domain=domain,
-                                                                     range=[STATUS_COLORS[s] for s in domain])),
-        stroke=alt.condition("datum.sel", alt.value("black"), alt.value(None)),
-        tooltip=["account", "status", alt.Tooltip("start:T", format="%H:%M", title="window start"),
+    status = [s for s in STATUS_COLORS if s in set(lane["status"])]
+    base = alt.Chart(lane.rename(columns={"start": "time"}).assign(
+        account=lane["account"].astype(str), sel=lane["account"].eq(selected) if selected is not None else False))
+    rects = base.mark_rect(height=LANE_ROW_PX - 8).encode(
+        x=_x(domain, "time (Istanbul)"), x2="end:T",
+        y=alt.Y("account:N", sort=order, title="account",
+                axis=alt.Axis(labelFontSize=10, labelOverlap=False, minExtent=Y_AXIS_WIDTH,
+                              maxExtent=Y_AXIS_WIDTH)),
+        color=alt.Color("status:N", title="alerted window",
+                        legend=alt.Legend(orient="top", direction="horizontal"),
+                        scale=alt.Scale(domain=status, range=[STATUS_COLORS[s] for s in status])),
+        stroke=alt.condition("datum.sel", alt.value("white"), alt.value(None)),
+        strokeWidth=alt.value(1.5),
+        tooltip=["account", "status", alt.Tooltip("time:T", format="%H:%M", title="window start"),
                  alt.Tooltip("score:Q", format=".2f")])
-    return rects.properties(height=max(60, 13 * len(order)))
+    return rects.properties(height=alt.Step(LANE_ROW_PX))      # a fixed row step, whatever the account count
 
 
 # ---------------------------------------------------------------------- replay data
@@ -230,25 +257,21 @@ def replay_page() -> None:
                       "score": float("nan")}),
     ], ignore_index=True)
     lane["start"], lane["end"] = _local(lane["ws"]).to_numpy(), _local(lane["ws"] + WINDOW_MS).to_numpy()
-    chart = price_chart(_price_series(data["trades"]), _account_bands(lane, account), marks)
+    price = _price_series(data["trades"])
+    domain = _time_domain(price, lane)
+    st.altair_chart(price_chart(price, _account_bands(lane, account), marks, domain), width="stretch")
     if len(lane):
-        chart = alt.vconcat(chart, alert_lane(lane.drop(columns="ws"), account)).resolve_scale(x="shared")
-
-    left, right = st.columns([3, 2], gap="medium")
-    with left:
-        st.altair_chart(chart, width="stretch")
-        st.caption("Lane: one row per account, one mark per alerted 5-minute window"
-                   + (" (green correct alert, orange false alarm, purple missed episode window)" if show_truth
-                      else "")
-                   + ". Select an alert or an account to shade that account's windows on the price chart and draw "
-                     "its orders, cancels and trades.")
-    with right:
-        with st.container(border=True):
-            if selected is not None:
-                _detail(selected)
-            else:
-                st.markdown("**Explanation**")
-                st.caption("Select an alert in the table below to see why it was flagged.")
+        st.altair_chart(alert_lane(lane.drop(columns="ws"), account, domain), width="stretch")
+    st.caption("Lane: one row per account, one mark per alerted 5-minute window"
+               + (" (green correct alert, orange false alarm, purple missed episode window)" if show_truth else "")
+               + ". Select an alert or an account to shade that account's windows on the price chart and draw "
+                 "its orders, cancels and trades.")
+    with st.container(border=True):
+        if selected is not None:
+            _detail(selected)
+        else:
+            st.markdown("**Explanation**")
+            st.caption("Select an alert in the table below to see why it was flagged.")
 
     st.caption("Alerts, highest score first.")
     cols = ["window", "account", "score"] + (["truth"] if show_truth else []) + ["summary"]
